@@ -488,11 +488,13 @@ let activeModifiers=new Set();
 let ptySizeSent=false;
 let currentSession=null;
 let wsTimeoutSec=0;  // 0=disabled (backend ping/pong handles half-open); set via /api/config
+let tmuxModeKeys=''; // 'vi'|'emacs'，来自 /api/config；决定 copy-mode 跳顶/底按键（g/G vs M-< / M->）
 
 // Fetch config from server
 appFetch('/api/config').then(r=>r.ok?r.json():{}).then(c=>{
   if(c.ws_timeout_sec)wsTimeoutSec=c.ws_timeout_sec;
   if(c.sentry_dsn)Sentry.init(c.sentry_dsn);
+  if(c.tmux_mode_keys)tmuxModeKeys=c.tmux_mode_keys;
 }).catch(()=>{});
 let wsTimeoutTimer=null;
 
@@ -661,7 +663,7 @@ let selectModeActive=false;
 const TOOLBAR_GROUPS=[
   {name:'select',keys:[{label:'SEL',action:'selectMode',title:'select text'}]},
   {name:'tmux window',keys:[{label:'◀Win',combo:'\x02p',title:'prev window'},{label:'Win▶',combo:'\x02n',title:'next window'}]},
-  {name:'tmux scroll',keys:[{label:'▲Buf',action:'toggleBuf',title:'toggle copy mode ↑'},{label:'PgUp',send:SEQ.PgUp},{label:'PgDn',send:SEQ.PgDn}]},
+  {name:'tmux scroll',keys:[{label:'▲Buf',action:'toggleBuf',title:'进入/退出 copy mode（滚动缓冲）'},{label:'PgUp',action:'scrollUp',title:'copy mode 上翻一页'},{label:'PgDn',action:'scrollDown',title:'copy mode 下翻一页'}]},
   {name:'tmux pane',keys:[{label:'|Pane',combo:'\x02%',title:'split vertical'},{label:'—Pane',combo:'\x02"',title:'split horizontal'},{label:'◀Pane',combo:'\x02{LEFT}',title:'focus left pane'},{label:'Pane▶',combo:'\x02{RIGHT}',title:'focus right pane'},{label:'Kill○',combo:'\x02x',title:'kill pane'},{label:'Zoom',combo:'\x02z',title:'zoom pane'}]},
   {name:'tmux copy',keys:[{label:'Copy',combo:'\x02[',title:'copy mode'},{label:'Paste',combo:'\x02]',title:'paste buffer'},{label:'▼Buf',action:'toggleBufDown',title:'toggle copy mode ↓'}]},
   {name:'tmux session',keys:[{label:'NewWin',combo:'\x02c',title:'new window'},{label:'Kill',combo:'\x02&',title:'kill window'},{label:'List',combo:'\x02w',title:'list windows'},{label:'Detach',combo:'\x02d',title:'detach'},{label:'Switch',combo:'\x02s',title:'list sessions'}]},
@@ -734,11 +736,42 @@ function doScrollAction(action){
     return;
   }
   switch(action){
-    case 'scrollUp':  sendSeq('\x02[','k','k','k','k','k'); break;
-    case 'scrollDown':sendSeq('\x02[','j','j','j','j','j'); break;
-    case 'scrollTop': sendSeq('\x02[','g'); break;
-    case 'scrollBottom':sendSeq('\x02[','G'); break;
+    case 'scrollUp':   bufPage(-1); break;
+    case 'scrollDown': bufPage(1);  break;
+    case 'scrollTop':  bufJump(true);  break;
+    case 'scrollBottom':bufJump(false); break;
   }
+}
+
+// ─── tmux copy-mode 滚动（buffer = tmux scrollback，不是 xterm.js 本地缓存） ───
+// 跳顶/跳底按键随 mode-keys 而变：vi 用 g/G，emacs 用 M-< / M->（ESC< / ESC>）；
+// PPage/NPage 在两种表里都绑定了 page-up/page-down，翻页无需区分。
+// mode 未知（旧版后端）时：底方向可以“双发”（各键在对方 mode 下均未绑定，no-op 无害）；
+// 顶方向在 emacs 下发 g 会弹“跳行号”提示，绝不能发 —— 该情形下仅进入 copy-mode。
+function bufJumpKey(top){
+  if(tmuxModeKeys==='vi')return top?'g':'G';
+  if(tmuxModeKeys==='emacs')return top?'\x1b<':'\x1b>';
+  return top?null:'G\x1b>';
+}
+function markBufActive(on){
+  document.querySelectorAll('[data-action="toggleBuf"],[data-action="toggleBufDown"]').forEach(el=>el.classList.toggle('buf-active',on));
+}
+function bufJump(top){
+  if(!ws||ws.readyState!==WebSocket.OPEN)return;
+  const k=bufJumpKey(top);
+  if(k===null){if(!copyModeActive){sendSeq('\x02[');copyModeActive=true;markBufActive(true)}return;}
+  if(copyModeActive){sendSeq(k);return;}
+  sendSeq('\x02[',k);
+  copyModeActive=true;
+  markBufActive(true);
+}
+function bufPage(dir){
+  if(!ws||ws.readyState!==WebSocket.OPEN)return;
+  const seq=dir<0?SEQ.PgUp:SEQ.PgDn; // PPage/NPage
+  if(copyModeActive){sendSeq(seq);return;}
+  sendSeq('\x02[',seq);
+  copyModeActive=true;
+  markBufActive(true);
 }
 
 // ─── Select Mode for mobile copy ───
@@ -911,6 +944,16 @@ function initTerminal(){
   term.loadAddon(fitAddon);
   term.open($('terminal-container'));
   fitAddon.fit();
+
+  // Ctrl+Home/Ctrl+End：对齐本地终端的 scrollback 跳顶/跳底习惯。
+  // 拦截后不发给 xterm（否则会以 xterm 扩展序列 CSI 1;5F / CSI 1;2H 进入 pty，
+  // tmux 只会透传给前台程序，而它们并不认识）。改走 tmux copy-mode 滚动链。
+  term.attachCustomKeyEventHandler(ev=>{
+    if(ev.type!=='keydown'||!ev.ctrlKey||ev.metaKey||ev.altKey||ev.shiftKey)return true;
+    if(ev.key==='End'){ev.preventDefault();bufJump(false);return false;}
+    if(ev.key==='Home'){ev.preventDefault();bufJump(true);return false;}
+    return true;
+  });
 
   // Canvas Renderer：用 Canvas 2D 批量绘制，比默认 DOM 渲染快、无 WebGL 的字体图集缓存问题。
   // tmux attach 模式切 win 会整屏重发，Canvas 能在一帧内绘完整屏，消除“从上到下逐行刷新”观感。

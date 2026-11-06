@@ -409,6 +409,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"ws_timeout_sec":      s.cfg.WSTimeoutSec,
 		"session_timeout_sec": s.cfg.SessionTimeoutSec,
 	}
+	// Read-only tmux option the frontend needs to scroll copy-mode history
+	// (vi uses g/G, emacs uses M-< / M-> for history top/bottom). Omitted
+	// when the tmux server is unreachable — the frontend falls back safely.
+	if mk, err := s.tmux.GetGlobalOption("mode-keys"); err == nil {
+		resp["tmux_mode_keys"] = mk
+	}
 	if s.cfg.SentryDSN != "" {
 		resp["sentry_dsn"] = s.cfg.SentryDSN
 	}
