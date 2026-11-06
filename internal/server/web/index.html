@@ -663,7 +663,7 @@ let selectModeActive=false;
 const TOOLBAR_GROUPS=[
   {name:'select',keys:[{label:'SEL',action:'selectMode',title:'select text'}]},
   {name:'tmux window',keys:[{label:'◀Win',combo:'\x02p',title:'prev window'},{label:'Win▶',combo:'\x02n',title:'next window'}]},
-  {name:'tmux scroll',keys:[{label:'▲Buf',action:'toggleBuf',title:'进入/退出 copy mode（滚动缓冲）'},{label:'PgUp',action:'scrollUp',title:'copy mode 上翻一页'},{label:'PgDn',action:'scrollDown',title:'copy mode 下翻一页'}]},
+  {name:'tmux scroll',keys:[{label:'▲Buf',action:'toggleBuf',title:'进入/退出 copy mode（滚动缓冲）'},{label:'PgUp',action:'scrollUp',title:'上翻一页（copy mode 内有效，不自动进入）'},{label:'PgDn',action:'scrollDown',title:'下翻一页（copy mode 内有效，不自动进入）'}]},
   {name:'tmux pane',keys:[{label:'|Pane',combo:'\x02%',title:'split vertical'},{label:'—Pane',combo:'\x02"',title:'split horizontal'},{label:'◀Pane',combo:'\x02{LEFT}',title:'focus left pane'},{label:'Pane▶',combo:'\x02{RIGHT}',title:'focus right pane'},{label:'Kill○',combo:'\x02x',title:'kill pane'},{label:'Zoom',combo:'\x02z',title:'zoom pane'}]},
   {name:'tmux copy',keys:[{label:'Copy',combo:'\x02[',title:'copy mode'},{label:'Paste',combo:'\x02]',title:'paste buffer'},{label:'▼Buf',action:'toggleBufDown',title:'toggle copy mode ↓'}]},
   {name:'tmux session',keys:[{label:'NewWin',combo:'\x02c',title:'new window'},{label:'Kill',combo:'\x02&',title:'kill window'},{label:'List',combo:'\x02w',title:'list windows'},{label:'Detach',combo:'\x02d',title:'detach'},{label:'Switch',combo:'\x02s',title:'list sessions'}]},
@@ -746,6 +746,8 @@ function doScrollAction(action){
 // ─── tmux copy-mode 滚动（buffer = tmux scrollback，不是 xterm.js 本地缓存） ───
 // 跳顶/跳底按键随 mode-keys 而变：vi 用 g/G，emacs 用 M-< / M->（ESC< / ESC>）；
 // PPage/NPage 在两种表里都绑定了 page-up/page-down，翻页无需区分。
+// 注意：PgUp/PgDn 只发翻页序列、不自动进入 copy mode（用户明确要求）；
+// 跳顶/跳底（Ctrl+Home/End）仍需自动进入，否则无 copy mode 无处可跳。
 // mode 未知（旧版后端）时：底方向可以“双发”（各键在对方 mode 下均未绑定，no-op 无害）；
 // 顶方向在 emacs 下发 g 会弹“跳行号”提示，绝不能发 —— 该情形下仅进入 copy-mode。
 function bufJumpKey(top){
@@ -767,11 +769,9 @@ function bufJump(top){
 }
 function bufPage(dir){
   if(!ws||ws.readyState!==WebSocket.OPEN)return;
-  const seq=dir<0?SEQ.PgUp:SEQ.PgDn; // PPage/NPage
-  if(copyModeActive){sendSeq(seq);return;}
-  sendSeq('\x02[',seq);
-  copyModeActive=true;
-  markBufActive(true);
+  // 只发 PPage/NPage 翻页序列，不进入、不选中 copy mode（与物理 PgUp/PgDn 键一致）。
+  // copy mode 由 ▲Buf/Copy 显式进入；未进入时序列透传给前台程序（shell 中为 no-op）。
+  sendSeq(dir<0?SEQ.PgUp:SEQ.PgDn); // PPage/NPage
 }
 
 // ─── Select Mode for mobile copy ───
