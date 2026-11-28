@@ -15,6 +15,10 @@ import (
 const (
 	cookieName = "webtmux_session"
 	cookieTTL  = 24 * time.Hour // browser cookie max lifetime (hard limit)
+
+	// clockSkewAllowance tolerates minor client/server clock drift when a
+	// token timestamp sits slightly in the future.
+	clockSkewAllowance = 1 * time.Minute
 )
 
 var (
@@ -112,7 +116,12 @@ func (sm *SessionManager) ClearCookieWithPath(w http.ResponseWriter, basePath st
 
 // signNow creates a signature over "authenticated:<timestamp>:<server_start>".
 func (sm *SessionManager) signNow() string {
-	ts := time.Now().Unix()
+	return sm.signAt(time.Now().Unix())
+}
+
+// signAt creates a signature for an explicit timestamp. Used by tests to mint
+// tokens with arbitrary (including future) timestamps.
+func (sm *SessionManager) signAt(ts int64) string {
 	payload := fmt.Sprintf("authenticated:%d:%d", ts, serverStartTime)
 	mac := hmac.New(sha256.New, sm.secret)
 	mac.Write([]byte(payload))
@@ -132,8 +141,16 @@ func (sm *SessionManager) verifyWithExpiry(token string) bool {
 		return false
 	}
 
-	// Check expiry
-	age := time.Since(time.Unix(ts, 0))
+	// Check expiry. A timestamp in the future is rejected outright: age would
+	// be negative and the SessionTimeout comparison would never fire, letting
+	// a forged future-dated token live forever. A small clock skew allowance
+	// keeps legitimate cookies valid across minor client/server drift.
+	now := time.Now()
+	tokenTime := time.Unix(ts, 0)
+	if tokenTime.After(now.Add(clockSkewAllowance)) {
+		return false
+	}
+	age := now.Sub(tokenTime)
 	if age > SessionTimeout {
 		return false
 	}

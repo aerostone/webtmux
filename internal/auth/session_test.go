@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestSessionSetAndValidate(t *testing.T) {
@@ -93,5 +95,35 @@ func TestSessionClearCookie(t *testing.T) {
 	cookie := w.Result().Cookies()[0]
 	if cookie.MaxAge != -1 {
 		t.Errorf("expected MaxAge=-1, got %d", cookie.MaxAge)
+	}
+}
+
+// TestSessionRejectsFutureTimestamp guards the forgery window where an attacker
+// mints (or replays) a token whose timestamp is far in the future: age is then
+// negative and the SessionTimeout check would never expire it.
+func TestSessionRejectsFutureTimestamp(t *testing.T) {
+	sm := NewSessionManager("test-secret-key")
+
+	future := time.Now().Add(24 * time.Hour).Unix()
+	token := sm.signAt(future)
+
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	if sm.Validate(r) {
+		t.Fatal("token with a far-future timestamp must be rejected")
+	}
+}
+
+// TestSessionAllowsSmallFutureSkew documents the tolerated clock drift.
+func TestSessionAllowsSmallFutureSkew(t *testing.T) {
+	sm := NewSessionManager("test-secret-key")
+
+	skewed := time.Now().Add(clockSkewAllowance / 2).Unix()
+	token := sm.signAt(skewed)
+
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	if !sm.Validate(r) {
+		t.Fatal("token within clock skew allowance should be accepted")
 	}
 }
