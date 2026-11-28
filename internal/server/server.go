@@ -517,15 +517,24 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	sessions, err := s.tmux.ListSessions()
+	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
-		// tmux server not reachable (e.g. socket deleted, no server running):
-		// return an empty list instead of 500 so the client can still load
-		// the sessions view and create new sessions, rather than being stuck
-		// on "fail to load session".
+		// tmux is unreachable (socket deleted, version-mismatched client that
+		// returns no rows, no server running). Returning a bare empty list
+		// makes a broken backend indistinguishable from "no sessions", which
+		// is exactly the failure mode that costs hours to diagnose. Keep the
+		// JSON shape (an array) so the client still loads, but advertise the
+		// failure through a warning header and a non-2xx status the client can
+		// surface to the user.
 		logger.Warnf("list sessions failed (tmux unreachable): %v", err)
+		w.Header().Set("X-Webtmux-Warning", "tmux-unreachable: "+err.Error())
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode([]tmux.Session{})
+		return
+	}
+	if sessions == nil {
 		sessions = []tmux.Session{}
 	}
-	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(sessions)
 }
 

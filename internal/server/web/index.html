@@ -1163,7 +1163,18 @@ async function loadSessionsList(){
     });
     el.querySelectorAll('.btn-connect').forEach(b=>b.addEventListener('click',()=>connectSession(b.dataset.name)));
     el.querySelectorAll('.btn-kill').forEach(b=>b.addEventListener('click',()=>showKillModal(b.dataset.name)));;
-  }catch(e){el.innerHTML='<div style="color:#f85149">Failed to load sessions</div>'}
+  }catch(e){
+    // A 503 means tmux is unreachable (wrong/mismatched tmux client, dead
+    // socket). Showing "No sessions" for that is a lie that hides the real
+    // fault, so say what actually happened and let the user act.
+    if(e&&e.status===503){
+      const warn=e.headers&&e.headers.get('X-Webtmux-Warning');
+      el.innerHTML='<div style="color:#f85149;text-align:center;padding:24px">tmux 服务不可达，无法列出会话。<br><span style="color:#8b949e;font-size:12px">请检查 tmux 客户端版本是否与服务端一致。</span>'+
+        (warn?'<br><span style="color:#8b949e;font-size:11px">'+esc(warn)+'</span>':'')+'</div>';
+      return;
+    }
+    el.innerHTML='<div style="color:#f85149">Failed to load sessions</div>';
+  }
 }
 
 $('create-session-btn').addEventListener('click',async()=>{
