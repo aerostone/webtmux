@@ -251,6 +251,20 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 			filename := filepath.Base(fh.Filename)
 			destPath := filepath.Join(destDir, filename)
 
+			// Re-validate the final path, not just destDir: a symlink that
+			// already exists inside an allowed root (e.g. root/evil -> /etc)
+			// would otherwise let the upload escape the root, because
+			// validatePath(destDir) only resolves destDir itself.
+			if _, err := s.validatePath(destPath); err != nil {
+				return fmt.Errorf("access denied: %s escapes allowed directories", filename)
+			}
+			// Refuse to write through a pre-existing symlink: even if it
+			// currently resolves inside the root, following a link makes
+			// the written target attacker-controlled and non-obvious.
+			if fi, err := os.Lstat(destPath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to write through symlink: %s", filename)
+			}
+
 			dst, err := os.Create(destPath)
 			if err != nil {
 				return fmt.Errorf("create file: %w", err)
