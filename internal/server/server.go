@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -265,6 +264,10 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 const maxRequestBodySize = 50 << 20 // 50MB
+
+// webauthnSessionPurpose domain-separates the HMAC used for the WebAuthn
+// ceremony cookie from the session-cookie MAC, so the two cannot be swapped.
+const webauthnSessionPurpose = "webauthn_session"
 
 // bodyLimitMiddleware limits request body size to prevent OOM attacks.
 // Skips WebSocket upgrades and file upload (which has its own limit).
@@ -875,11 +878,14 @@ func (s *Server) handleWebAuthnRegisterStart(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Store session data in a temporary cookie (base64 encoded)
+	// Store session data in a temporary, HMAC-signed cookie. The browser holds
+	// this value between Begin and Finish, so it must be tamper-evident: an
+	// attacker who could edit it freely (e.g. to zero out Expires) would widen
+	// the ceremony replay window.
 	sessionJSON, _ := json.Marshal(sessionData)
 	cookie := &http.Cookie{
 		Name:     "webauthn_session",
-		Value:    base64.StdEncoding.EncodeToString(sessionJSON),
+		Value:    s.session.SignValue(webauthnSessionPurpose, sessionJSON),
 		Path:     authpkg.CookiePath(s.cfg.BasePath),
 		HttpOnly: true,
 		Secure:   authpkg.RequestIsHTTPS(r, s.trustedProxies),
@@ -903,13 +909,13 @@ func (s *Server) handleWebAuthnRegisterFinish(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Recover session data from cookie
+	// Recover session data from the signed cookie.
 	sessionCookie, err := r.Cookie("webauthn_session")
 	if err != nil {
 		http.Error(w, "session expired", http.StatusBadRequest)
 		return
 	}
-	decodedCookie, err := base64.StdEncoding.DecodeString(sessionCookie.Value)
+	decodedCookie, err := s.session.VerifyValue(webauthnSessionPurpose, sessionCookie.Value)
 	if err != nil {
 		http.Error(w, "invalid session", http.StatusBadRequest)
 		return
@@ -968,7 +974,7 @@ func (s *Server) handleWebAuthnLoginStart(w http.ResponseWriter, r *http.Request
 	sessionJSON, _ := json.Marshal(sessionData)
 	cookie := &http.Cookie{
 		Name:     "webauthn_session",
-		Value:    base64.StdEncoding.EncodeToString(sessionJSON),
+		Value:    s.session.SignValue(webauthnSessionPurpose, sessionJSON),
 		Path:     authpkg.CookiePath(s.cfg.BasePath),
 		HttpOnly: true,
 		Secure:   authpkg.RequestIsHTTPS(r, s.trustedProxies),
@@ -1000,7 +1006,7 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "session expired", http.StatusBadRequest)
 		return
 	}
-	decodedCookie, err := base64.StdEncoding.DecodeString(sessionCookie.Value)
+	decodedCookie, err := s.session.VerifyValue(webauthnSessionPurpose, sessionCookie.Value)
 	if err != nil {
 		http.Error(w, "invalid session", http.StatusBadRequest)
 		return

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -117,7 +118,8 @@ func TestBasePathWebAuthnChallengeCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{cfg: &config.Config{BasePath: "/tmux"}, credStore: store, trustedProxies: trusted}
+	s := &Server{cfg: &config.Config{BasePath: "/tmux"}, credStore: store, trustedProxies: trusted,
+		session: authpkg.NewSessionManager("test-secret")}
 	register := httptest.NewRequest(http.MethodGet, "http://example.com/api/webauthn/register/start", nil)
 	register.RemoteAddr = "127.0.0.1:12345"
 	register.Header.Set("X-Forwarded-Proto", "https")
@@ -126,6 +128,12 @@ func TestBasePathWebAuthnChallengeCookie(t *testing.T) {
 	cookies := challenge.Result().Cookies()
 	if challenge.Code != http.StatusOK || len(cookies) != 1 || cookies[0].Path != "/tmux/" || !cookies[0].Secure {
 		t.Fatalf("registration challenge: status=%d cookies=%v", challenge.Code, cookies)
+	}
+
+	// The ceremony state must be HMAC-signed, not raw base64: it travels
+	// through the browser and must be tamper-evident.
+	if _, err := s.session.VerifyValue(webauthnSessionPurpose, cookies[0].Value); err != nil {
+		t.Fatalf("webauthn_session cookie is not validly signed: %v", err)
 	}
 }
 
@@ -326,5 +334,45 @@ func TestCreateSessionAPI(t *testing.T) {
 
 	if killW.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", killW.Code)
+	}
+}
+
+// TestWebAuthnChallengeCookieIsSigned asserts the WebAuthn ceremony cookie is
+// HMAC-signed rather than raw base64. This is the discriminating property: the
+// old code stored base64(json) directly, so the value decoded cleanly with
+// StdEncoding and carried attacker-editable fields (notably Expires).
+func TestWebAuthnChallengeCookieIsSigned(t *testing.T) {
+	store, err := authpkg.NewCredentialStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted, err := authpkg.NewIPFilter([]string{"127.0.0.1/32"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sm := authpkg.NewSessionManager("test-secret")
+	s := &Server{cfg: &config.Config{BasePath: "/tmux"}, credStore: store,
+		trustedProxies: trusted, session: sm}
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/api/webauthn/register/start", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	s.handleWebAuthnRegisterStart(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("register start status = %d", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected 1 cookie, got %d", len(cookies))
+	}
+
+	// The signed value must verify under the same purpose...
+	if _, err := sm.VerifyValue(webauthnSessionPurpose, cookies[0].Value); err != nil {
+		t.Fatalf("cookie is not validly signed: %v", err)
+	}
+	// ...and must NOT be plain base64 of the session JSON (the old format).
+	if _, err := base64.StdEncoding.DecodeString(cookies[0].Value); err == nil {
+		t.Error("cookie decodes as raw base64: it is not signed/tamper-evident")
 	}
 }
