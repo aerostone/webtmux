@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/creack/pty"
@@ -197,10 +198,18 @@ func splitLines(s string) []string {
 
 func splitPipe(s string) []string { return strings.Split(s, "|") }
 
-// KillOrphan finds and kills orphaned tmux attach-session processes for a specific session.
-// This prevents duplicate input when the server crashes and restarts.
-// Matching is exact on the session name: a naive substring search for
-// "-t dev" would also match "-t dev2", killing unrelated sessions.
+// KillOrphan finds and kills orphaned tmux attach-session processes for a
+// specific session. This prevents duplicate input when the server crashes and
+// restarts: the crashed server's attach children are reparented to init and
+// keep delivering keystrokes to the tmux session.
+//
+// Only *orphans* are killed. Matching is exact on the session name (a naive
+// substring search for "-t dev" would also match "-t dev2"), and an attach
+// is considered orphaned only when its parent process is gone (reparented to
+// init/subreaper) or when its parent is no longer alive. This means:
+//   - a user's own `tmux attach` (parent = their shell) is never touched;
+//   - a live sibling webtmux handler's attach is never touched;
+//   - the attach we are about to spawn is never touched (it does not exist yet).
 func KillOrphan(sessionName string) {
 	// List candidate attach clients with their full command lines, then
 	// filter for an exact "-t <name>" argument pair.
@@ -208,16 +217,20 @@ func KillOrphan(sessionName string) {
 	if err != nil {
 		return // no attach clients at all
 	}
+	self := os.Getpid()
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 1 {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
+		if err != nil || pid == self {
 			continue
 		}
 		if !hasExactSessionArg(fields[1:], sessionName) {
+			continue
+		}
+		if !isOrphan(pid) {
 			continue
 		}
 		if proc, err := os.FindProcess(pid); err == nil {
@@ -225,6 +238,84 @@ func KillOrphan(sessionName string) {
 			logger.Infof("cleanup: killed orphaned attach handler pid=%d session=%s", pid, sessionName)
 		}
 	}
+}
+
+// isOrphan reports whether pid's parent process is gone, i.e. pid has been
+// reparented to init (or a subreaper) or its parent is no longer alive. Such
+// a process cannot be a live attach owned by a running server, a user shell,
+// or a sibling handler.
+func isOrphan(pid int) bool {
+	ppid, err := parentPID(pid)
+	if err != nil {
+		// We cannot tell who the parent is; be conservative and treat the
+		// process as live rather than risk killing a legitimate attach.
+		return false
+	}
+	// Reparented to init/subreaper: the original parent (a crashed server)
+	// is gone, so this attach is a genuine orphan.
+	if ppid <= 1 {
+		return true
+	}
+	// Parent still exists: the attach is actively owned, leave it alone.
+	return !processAlive(ppid)
+}
+
+// parentPID returns the parent pid of pid by reading /proc/<pid>/stat.
+// The comm field (2nd) may contain spaces and parentheses, so the parent pid
+// is parsed relative to the final ')' in the line.
+func parentPID(pid int) (int, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, err
+	}
+	s := string(data)
+	rp := strings.LastIndex(s, ")")
+	if rp < 0 || rp+2 >= len(s) {
+		return 0, fmt.Errorf("malformed /proc/%d/stat", pid)
+	}
+	// Fields after "comm)": state ppid ...
+	fields := strings.Fields(s[rp+1:])
+	if len(fields) < 2 {
+		return 0, fmt.Errorf("malformed /proc/%d/stat", pid)
+	}
+	return strconv.Atoi(fields[1])
+}
+
+// processAlive reports whether a process with the given pid is running. A
+// zombie (state Z) counts as gone: it holds a pid slot but can no longer do
+// any work, and for the purposes of attach cleanup an unreaped child must not
+// be mistaken for a live owner.
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if state, err := processState(pid); err == nil {
+		return state != "Z" && state != "X"
+	}
+	// No /proc entry (or unreadable): fall back to a signal-0 probe.
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return proc.Signal(syscall.Signal(0)) == nil
+}
+
+// processState returns the single-letter state field of /proc/<pid>/stat.
+func processState(pid int) (string, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return "", err
+	}
+	s := string(data)
+	rp := strings.LastIndex(s, ")")
+	if rp < 0 || rp+2 >= len(s) {
+		return "", fmt.Errorf("malformed /proc/%d/stat", pid)
+	}
+	fields := strings.Fields(s[rp+1:])
+	if len(fields) < 1 {
+		return "", fmt.Errorf("malformed /proc/%d/stat", pid)
+	}
+	return fields[0], nil
 }
 
 // hasExactSessionArg reports whether argv contains the exact pair
