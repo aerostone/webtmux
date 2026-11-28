@@ -28,11 +28,18 @@ fi
 echo "  ✓ 构建成功: $(ls -lh $BINARY_NAME | awk '{print $5}')"
 
 # ─── 2. 安装二进制 ───
+# 用“临时文件 + 原子 rename”替换，不能直接 cp 覆盖运行中的二进制：
+# cp 会以写方式打开 /usr/local/bin/webtmux，内核返回 ETXTBSY（文本文件忙），
+# 在 set -euo pipefail 下脚本会中止在第 5 步重启之前，造成“已构建但未部署”。
+# rename(2) 替换 inode：旧进程继续跑旧 inode（显示 (deleted)），新启动的进程用新文件。
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 echo "▶ 安装到 $INSTALL_DIR/$BINARY_NAME ..."
 mkdir -p "$INSTALL_DIR"
-cp "$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
-chmod 755 "$INSTALL_DIR/$BINARY_NAME"
+INSTALL_TMP="$INSTALL_DIR/.$BINARY_NAME.new.$$"
+trap 'rm -f "$INSTALL_TMP"' EXIT
+install -m 755 "$BINARY_NAME" "$INSTALL_TMP"
+mv -f "$INSTALL_TMP" "$INSTALL_DIR/$BINARY_NAME"
+trap - EXIT
 echo "  ✓ 已安装"
 
 # ─── 3. 安装 systemd 服务 ───
