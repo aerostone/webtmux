@@ -128,7 +128,7 @@ func TestKillOrphanSparesLiveSibling(t *testing.T) {
 		live.Wait()
 	}()
 
-	KillOrphan("killorphan-live-test")
+	NewManager("").KillOrphan("killorphan-live-test")
 
 	// The sibling must still be running. (If it were killed it would be a
 	// zombie until reaped, so wait briefly and re-check state.)
@@ -158,7 +158,7 @@ func TestKillOrphanKillsRealOrphan(t *testing.T) {
 
 	waitReparented(t, pid)
 
-	KillOrphan("killorphan-orphan-test")
+	NewManager("").KillOrphan("killorphan-orphan-test")
 
 	if waitDead(pid, 2*time.Second) {
 		return
@@ -205,6 +205,28 @@ func TestHasExactSessionArg(t *testing.T) {
 	for _, c := range cases {
 		if got := hasExactSessionArg(c.argv, c.name); got != c.want {
 			t.Errorf("hasExactSessionArg(%v, %q) = %v, want %v", c.argv, c.name, got, c.want)
+		}
+	}
+}
+
+func TestHasExactTmuxTargetScopesSocket(t *testing.T) {
+	cases := []struct {
+		argv   []string
+		socket string
+		name   string
+		want   bool
+	}{
+		{[]string{"attach-session", "-t", "$3"}, "", "$3", true},
+		{[]string{"-L", "webtmux-a", "attach-session", "-t", "$3"}, "webtmux-a", "$3", true},
+		{[]string{"-Lwebtmux-a", "attach-session", "-t", "$3"}, "webtmux-a", "$3", true},
+		{[]string{"-L", "webtmux-b", "attach-session", "-t", "$3"}, "webtmux-a", "$3", false},
+		{[]string{"attach-session", "-t", "$3"}, "webtmux-a", "$3", false},
+		{[]string{"-S", "/tmp/tmux-1/default", "attach-session", "-t", "$3"}, "", "$3", false},
+		{[]string{"-L", "webtmux-a", "attach-session", "-t", "$4"}, "webtmux-a", "$3", false},
+	}
+	for _, tc := range cases {
+		if got := hasExactTmuxTarget(tc.argv, tc.socket, tc.name); got != tc.want {
+			t.Errorf("hasExactTmuxTarget(%v, %q, %q) = %v, want %v", tc.argv, tc.socket, tc.name, got, tc.want)
 		}
 	}
 }

@@ -26,6 +26,7 @@ const (
 
 // Activity represents a user activity event
 type Activity struct {
+	HostID    string       `json:"host_id,omitempty"`
 	ID        string       `json:"id"`
 	Type      ActivityType `json:"type"`
 	Timestamp time.Time    `json:"timestamp"`
@@ -194,3 +195,5 @@ func (s *Server) handleActivities(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(activities)
 }
+
+func WithHost(host string) func(*Activity) { return func(a *Activity) { a.HostID = host } }

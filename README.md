@@ -5,6 +5,7 @@
 ## 功能
 
 - 终端访问：通过浏览器连接 tmux 会话，支持多会话切换
+- SSH relay：在本机与配置的远端主机间切换，列出、创建、连接和删除 tmux 会话
 - 移动端优化：底部工具栏（tmux 快捷键、方向键、Ctrl 组合）
 - 文件管理器：上传/下载/删除文件，支持拖拽、多根目录、symlink
 - 快捷命令：常用命令片段一键执行，支持导入导出
@@ -12,13 +13,14 @@
 - Activity 起始页：登录后显示最近操作记录
 - 指纹认证：WebAuthn/Passkey 支持（手机指纹、Windows Hello）
 - 安全体系：可选 TLS/mTLS、可信代理、认证限流、TOTP、HMAC Cookie、WebSocket 排他连接
+- SSH 凭据 Vault：使用 age scrypt 加密保存口令，支持手动锁定、主密码变更和密文备份
 - 反向代理：支持 `base_path`，可挂载在 Nginx 的 `/tmux/` 下
 
 ## 安装部署
 
 ### 前置条件
 
-- Go 1.25+（推荐用 [mise](https://mise.jdx.dev/) 管理；Go 1.24 引导工具可通过 `GOTOOLCHAIN=auto` 获取）
+- Go 1.26+（推荐用 [mise](https://mise.jdx.dev/) 管理；Go 1.24 引导工具可通过 `GOTOOLCHAIN=auto` 获取）
 - tmux 已安装并有运行中的会话
 
 ### 生产部署
@@ -175,6 +177,12 @@ YAML 中的未知字段现在会报错，避免安全开关拼写错误被忽略
 2. 点击 **启用指纹登录**
 3. 完成设备指纹验证
 4. 下次登录直接使用指纹，无需输入密码
+
+## SSH relay
+
+配置 `relay` 后，页面主机选择器可切换到远端。远端只需要 sshd 和 tmux；通过严格主机密钥校验、专用私钥与目标 IP 范围控制连接。浏览器入口要求 HTTPS/WSS。完整配置、主机接入和关闭方法见 [SSH relay 使用指南](docs/ssh-relay.md)。
+
+当前按单一可信管理员设计；SSH 跳板机、反向 agent 和远端文件/监控暂未支持。远端终端拥有对应 Unix 用户的命令执行权限。
 
 ## 内置插件
 

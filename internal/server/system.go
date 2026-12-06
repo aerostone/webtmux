@@ -10,12 +10,12 @@ import (
 
 // SystemInfo holds system metrics
 type SystemInfo struct {
-	CPU    string      `json:"cpu"`
-	Memory MemoryInfo  `json:"memory"`
-	Disk   DiskInfo    `json:"disk"`
-	Load   []string    `json:"load"`
-	Uptime string      `json:"uptime"`
-	Procs  string      `json:"procs"`
+	CPU    string     `json:"cpu"`
+	Memory MemoryInfo `json:"memory"`
+	Disk   DiskInfo   `json:"disk"`
+	Load   []string   `json:"load"`
+	Uptime string     `json:"uptime"`
+	Procs  string     `json:"procs"`
 }
 
 type MemoryInfo struct {
@@ -31,6 +31,11 @@ type DiskInfo struct {
 }
 
 func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
+	if host := r.URL.Query().Get("host"); host != "" && host != "local" {
+		writeJSON(w, 400, map[string]string{"error": "CAPABILITY_UNSUPPORTED"})
+		return
+	}
+
 	info := SystemInfo{
 		CPU:    getCPUUsage(),
 		Memory: getMemoryInfo(),
@@ -39,7 +44,7 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 		Uptime: getUptime(),
 		Procs:  getProcessCount(),
 	}
-	
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(info)
 }

@@ -11,10 +11,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -25,6 +25,7 @@ import (
 
 	authpkg "github.com/aerostone/webtmux/internal/auth"
 	"github.com/aerostone/webtmux/internal/config"
+	"github.com/aerostone/webtmux/internal/relay"
 	"github.com/aerostone/webtmux/internal/tmux"
 )
 
@@ -32,6 +33,8 @@ import (
 var webFS embed.FS
 
 type Server struct {
+	hosts          *relay.Registry
+	protectedPaths []string
 	cfg            *config.Config
 	mux            *http.ServeMux
 	tmux           *tmux.Manager
@@ -39,74 +42,16 @@ type Server struct {
 	trustedProxies *authpkg.IPFilter
 	session        *authpkg.SessionManager
 	rateLimit      *authpkg.RateLimiter
+	vaultLimit     *authpkg.RateLimiter
+	vaultBusy      sync.Mutex
 	upgrade        websocket.Upgrader
 	credStore      *authpkg.CredentialStore
 	webAuthn       *webauthn.WebAuthn // fallback when origin not detected
 	waCache        map[string]*webauthn.WebAuthn
 	waMu           sync.RWMutex
-	wsConns        map[string]*wsConnState // session name → active WS state
+	wsConns        map[sessionKey]*wsConnState // host + tmux ID → active WS state
 	wsConnMu       sync.Mutex
 	activities     *ActivityStore
-}
-
-// wsConnState tracks WebSocket connection and its tmux process
-// to ensure clean shutdown before accepting new connections
-type wsConnState struct {
-	conn      *websocket.Conn
-	ptmx      tmux.Resizable
-	done      chan struct{} // closed when this WS handler fully returns
-	writeMu   sync.Mutex    // serializes all writes to conn (gorilla/websocket is not concurrency-safe)
-	closeOnce sync.Once     // ensures markDead runs only once across goroutines
-}
-
-// writeMessage is the single serialized write path for a WebSocket connection.
-// gorilla/websocket forbids concurrent writes; all goroutines (main loop, ping
-// ticker, closeAllConns) must go through here to avoid "concurrent write" panics.
-func (st *wsConnState) writeMessage(messageType int, data []byte) error {
-	st.writeMu.Lock()
-	defer st.writeMu.Unlock()
-	return st.conn.WriteMessage(messageType, data)
-}
-
-// markDead tears down a connection that is no longer usable (half-open pong
-// timeout, ping write failure, tmux/pty read error, or ws write error).
-//
-// It closes the pty first (so the main output pump's ptmx.Read returns and
-// the tmux attach child is killed) then closes the WebSocket (so the client
-// gets an onclose → red indicator). Without this, a half-open read-loop break
-// leaves the main pump blocked in ptmx.Read forever: the conn stays OPEN on
-// the client (green logo) but input is silently dropped (read-only feel).
-// sync.Once makes concurrent calls from the three goroutines (read loop, ping
-// ticker, main pump) safe and idempotent.
-func (st *wsConnState) markDead(reason string) {
-	st.closeOnce.Do(func() {
-		if st.ptmx != nil {
-			st.ptmx.Close()
-		}
-		st.conn.Close()
-		logger.Infof("ws conn marked dead: %s", reason)
-	})
-}
-
-// closeAllConns closes all active WebSocket connections
-// Used on login/logout to ensure clean state
-func (s *Server) closeAllConns() {
-	s.wsConnMu.Lock()
-	defer s.wsConnMu.Unlock()
-
-	count := len(s.wsConns)
-	if count == 0 {
-		return
-	}
-
-	logger.Infof("ws closing all connections: count=%d", count)
-	for name, state := range s.wsConns {
-		state.writeMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseNormalClosure, "session ended"))
-		state.conn.Close()
-		logger.Infof("ws closed connection: session=%s", name)
-	}
-	s.wsConns = make(map[string]*wsConnState)
 }
 
 type loginRequest struct {
@@ -119,6 +64,20 @@ type createSessionReq struct {
 }
 
 func New(cfg *config.Config) *http.Server {
+	srv, err := NewChecked(cfg)
+	if err != nil {
+		panic(err)
+	}
+	return srv
+}
+
+// NewChecked fails before serving requests if relay credentials are invalid.
+func NewChecked(cfg *config.Config) (*http.Server, error) {
+	hosts, err := relay.NewRegistry(cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	filter, _ := authpkg.NewIPFilter(cfg.IPWhitelist)
 	var trustedProxies *authpkg.IPFilter
 	if len(cfg.TrustedProxyCIDRs) > 0 {
@@ -154,32 +113,45 @@ func New(cfg *config.Config) *http.Server {
 
 	s := &Server{
 		cfg:            cfg,
+		hosts:          hosts,
 		mux:            http.NewServeMux(),
 		tmux:           tmux.NewManager(cfg.TmuxSocket),
 		filter:         filter,
 		trustedProxies: trustedProxies,
 		session:        session,
 		rateLimit:      rateLimit,
+		vaultLimit:     authpkg.NewRateLimiter(5, 5*time.Minute, 15*time.Minute),
 		credStore:      credStore,
 		webAuthn:       wa,
-		wsConns:        make(map[string]*wsConnState),
+		wsConns:        make(map[sessionKey]*wsConnState),
 		activities:     actStore,
 		upgrade: websocket.Upgrader{
+			Subprotocols: []string{"webtmux.v2"},
 			CheckOrigin: func(r *http.Request) bool {
 				if cfg.AllowAllOrigins {
 					return true
 				}
 				origin := r.Header.Get("Origin")
 				if origin == "" {
-					return true
+					return !cfg.Relay.Enabled
 				}
 				originURL, err := url.Parse(origin)
 				if err != nil {
 					return false
 				}
+				if cfg.Relay.Enabled {
+					return allowedOrigin(cfg, r)
+				}
 				return originURL.Host == r.Host
 			},
 		},
+	}
+	if cfg.Relay.Enabled {
+		s.protectedPaths = append(s.protectedPaths, hosts.ProtectedPaths...)
+		s.protectedPaths = append(s.protectedPaths, cfg.SourceFile, cfg.WebAuthnDir, cfg.TLSKeyFile)
+		if cfg.SourceFile != "" {
+			s.protectedPaths = append(s.protectedPaths, filepath.Join(filepath.Dir(cfg.SourceFile), "env"), filepath.Join(filepath.Dir(cfg.SourceFile), ".env"))
+		}
 	}
 	s.routes()
 
@@ -200,13 +172,20 @@ func New(cfg *config.Config) *http.Server {
 	logger.Infof("server config: listen=%s ip_whitelist=%v totp=%v",
 		cfg.ListenAddr, len(cfg.IPWhitelist) > 0, cfg.TOTPEnabled)
 
-	return &http.Server{
+	srv := &http.Server{
 		Addr:         cfg.ListenAddr,
-		Handler:      handler,
+		Handler:      s.relaySecurity(handler),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
+	srv.RegisterOnShutdown(s.closeAllConns)
+	srv.RegisterOnShutdown(func() {
+		if hosts.Vault != nil {
+			hosts.Vault.Lock()
+		}
+	})
+	return srv, nil
 }
 
 // responseWriter wraps http.ResponseWriter to capture status code
@@ -286,8 +265,13 @@ func bodyLimitMiddleware(next http.Handler) http.Handler {
 func (s *Server) routes() {
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/api/login", s.handleLogin)
+	s.mux.HandleFunc("/api/auth/verify", s.handleAuthVerify)
 	s.mux.HandleFunc("/api/logout", s.handleLogout)
 	s.mux.HandleFunc("/api/config", s.handleConfig)
+	s.mux.HandleFunc("/api/hosts", s.handleHosts)
+	s.mux.HandleFunc("/api/hosts/", s.handleHostOperation)
+	s.mux.HandleFunc("/api/vault", s.handleVault)
+	s.mux.HandleFunc("/api/vault/", s.handleVault)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	s.mux.HandleFunc("/api/sessions/create", s.handleCreateSession)
 	s.mux.HandleFunc("/api/sessions/kill", s.handleKillSession)
@@ -411,6 +395,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]interface{}{
 		"ws_timeout_sec":      s.cfg.WSTimeoutSec,
 		"session_timeout_sec": s.cfg.SessionTimeoutSec,
+		"totp_enabled":        s.cfg.TOTPEnabled && s.cfg.TOTPSecret != "",
 	}
 	// Read-only tmux option the frontend needs to scroll copy-mode history
 	// (vi uses g/G, emacs uses M-< / M-> for history top/bottom). Omitted
@@ -505,7 +490,40 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
+// handleAuthVerify checks credentials for a sensitive confirmation without
+// issuing a new login cookie or closing the user's active terminal sessions.
+func (s *Server) handleAuthVerify(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.allowAuthentication(w, r, true) {
+		return
+	}
+	var req loginRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Password == "" {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(s.cfg.AuthPass)) != 1 {
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		return
+	}
+	if s.cfg.TOTPEnabled && s.cfg.TOTPSecret != "" && !authpkg.VerifyTOTP(s.cfg.TOTPSecret, req.TOTPCode) {
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		return
+	}
+	s.resetAuthentication(r)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if s.hosts.Vault != nil {
+		s.hosts.Vault.Lock()
+	}
+	s.session.RevokeAll()
 	// Close all connections on logout
 	s.closeAllConns()
 
@@ -574,267 +592,6 @@ func (s *Server) handleKillSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Write([]byte(`{"status":"killed"}`))
-}
-
-func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	sessionName := r.URL.Query().Get("session")
-	if sessionName == "" {
-		http.Error(w, "session parameter required", http.StatusBadRequest)
-		return
-	}
-
-	logger.Infof("ws connect: session=%s remote=%s", sessionName, r.RemoteAddr)
-
-	conn, err := s.upgrade.Upgrade(w, r, nil)
-	if err != nil {
-		logger.Errorf("ws upgrade failed: %v", err)
-		return
-	}
-	defer conn.Close()
-
-	// Close old connection for same session (exclusive)
-	s.wsConnMu.Lock()
-	if old, ok := s.wsConns[sessionName]; ok {
-		logger.Infof("ws closing old connection: session=%s", sessionName)
-
-		// Bound the Close frame write: a half-open old connection must not
-		// wedge wsConnMu (and every new handshake) forever.
-		old.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-		// Send close message to old WebSocket
-		old.writeMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseNormalClosure, "replaced by new connection"))
-		old.conn.SetWriteDeadline(time.Time{})
-		oldConn := old.conn
-		oldPtmx := old.ptmx
-		oldDone := old.done
-		s.wsConnMu.Unlock()
-
-		// Tear down the old connection outside the lock: kill its tmux
-		// child (markDead hears from it via markDead) and close the socket
-		// so its blocked read/pump loops exit.
-		if oldPtmx != nil {
-			oldPtmx.Close()
-			// Wait for the old tmux child to actually exit and be reaped
-			// (max 2 seconds), so the new attach doesn't overlap with the
-			// old one on the same tmux session.
-			select {
-			case <-oldPtmx.Done():
-				logger.Infof("ws old process exited: session=%s", sessionName)
-			case <-time.After(2 * time.Second):
-				logger.Infof("ws old process timeout: session=%s (proceeding anyway)", sessionName)
-			}
-		}
-		oldConn.Close()
-		// Wait for the old handler to fully return so no goroutine
-		// (ping ticker, read loop) leaks per replacement.
-		select {
-		case <-oldDone:
-		case <-time.After(2 * time.Second):
-			logger.Infof("ws old handler timeout: session=%s (proceeding anyway)", sessionName)
-		}
-
-		s.wsConnMu.Lock()
-		// Another goroutine may have removed/replaced the entry already.
-		if cur, ok := s.wsConns[sessionName]; !ok || cur == old {
-			delete(s.wsConns, sessionName)
-		}
-	}
-
-	state := &wsConnState{conn: conn, done: make(chan struct{})}
-	s.wsConns[sessionName] = state
-	s.wsConnMu.Unlock()
-
-	defer func() {
-		close(state.done)
-		s.wsConnMu.Lock()
-		if s.wsConns[sessionName] == state {
-			delete(s.wsConns, sessionName)
-		}
-		s.wsConnMu.Unlock()
-	}()
-
-	// Kill orphaned attach handler for this session (from previous server crash)
-	tmux.KillOrphan(sessionName)
-
-	ptmx, err := s.tmux.AttachSession(sessionName)
-	if err != nil {
-		logger.Errorf("ws attach failed: session=%s err=%v", sessionName, err)
-		// Send a real close frame (1011 = internal error) so the client
-		// transitions to disconnected (red) instead of lingering green after
-		// onopen, and doesn't treat a stray text message as terminal output.
-		conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(1011, "cannot attach to session"))
-		return
-	}
-	state.ptmx = ptmx
-	defer ptmx.Close()
-
-	logger.Infof("ws attached: session=%s", sessionName)
-
-	// Log session connection activity
-	if s.activities != nil {
-		s.activities.Log(ActivitySession, fmt.Sprintf("Connected to session %s", sessionName),
-			WithSession(sessionName), WithRemote(r.RemoteAddr))
-	}
-
-	// ── Half-open connection detection ──
-	// Set an initial read deadline; the pong handler and ping ticker will keep
-	// resetting it. If we don't receive a pong within 2× ping interval (60s),
-	// the read loop errors out and the connection is torn down — preventing
-	// data from accumulating against a dead/half-open TCP connection and
-	// flooding the client when the network recovers.
-	const pingInterval = 30 * time.Second
-	conn.SetReadDeadline(time.Now().Add(2 * pingInterval))
-	conn.SetPongHandler(func(string) error {
-		conn.SetReadDeadline(time.Now().Add(2 * pingInterval))
-		return nil
-	})
-
-	// Start ping ticker for keepalive (keep connection alive through proxies).
-	// The stop channel guarantees this goroutine exits when the handler
-	// returns: Ticker.Stop alone does NOT close the channel, so ranging over
-	// pingTicker.C would otherwise leak one goroutine per connection.
-	pingTicker := time.NewTicker(pingInterval)
-	defer pingTicker.Stop()
-	pingStop := make(chan struct{})
-	var pingWg sync.WaitGroup
-	pingWg.Add(1)
-	go func() {
-		defer pingWg.Done()
-		for {
-			select {
-			case <-pingStop:
-				return
-			case t := <-pingTicker.C:
-				_ = t
-				// Set a write deadline so a half-open TCP write fails fast
-				// instead of buffering indefinitely in the OS.
-				// IMPORTANT: clear it after the ping so data writes aren't affected.
-				conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if err := state.writeMessage(websocket.PingMessage, nil); err != nil {
-					logger.Warnf("ws ping failed (half-open detected): session=%s err=%v", sessionName, err)
-					state.markDead("ping failed")
-					return
-				}
-				// Clear write deadline so the main data-write loop isn't constrained
-				conn.SetWriteDeadline(time.Time{})
-			}
-		}
-	}()
-	defer func() { close(pingStop); pingWg.Wait() }()
-
-	// Handle resize messages from client.
-	// The read loop exits on any read error (normal close, half-open
-	// timeout, ping failure); markDead then tears down pty + socket so the
-	// main pump also exits.
-	var resizeCount int32
-	go func() {
-		for {
-			_, msg, err := conn.ReadMessage()
-			if err != nil {
-				// Distinguish half-open (read deadline / pong timeout) from normal close
-				if strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "i/o deadline") {
-					logger.Warnf("ws read timeout (pong not received, half-open): session=%s err=%v", sessionName, err)
-				} else {
-					logger.Errorf("ws read error: session=%s err=%v", sessionName, err)
-				}
-				// Tear down conn + pty so the main pump exits instead of
-				// hanging on ptmx.Read with a green-but-dead client connection.
-				state.markDead("read loop exited")
-				break
-			}
-			// Try to parse as resize JSON
-			var resizeMsg struct {
-				Cols int `json:"cols"`
-				Rows int `json:"rows"`
-			}
-			if json.Unmarshal(msg, &resizeMsg) == nil && resizeMsg.Cols > 0 && resizeMsg.Rows > 0 {
-				atomic.AddInt32(&resizeCount, 1)
-				if err := ptmx.Resize(resizeMsg.Cols, resizeMsg.Rows); err != nil {
-					logger.Errorf("ws resize error: session=%s err=%v", sessionName, err)
-				} else {
-					logger.Debugf("ws resize: session=%s cols=%d rows=%d", sessionName, resizeMsg.Cols, resizeMsg.Rows)
-				}
-				continue
-			}
-			// Regular input
-			if _, err := ptmx.Write(msg); err != nil {
-				logger.Errorf("ws write error: session=%s err=%v", sessionName, err)
-				break
-			}
-		}
-	}()
-
-	// Read from tmux, write to ws.
-	//
-	// Refresh telemetry: count full-screen redraw markers in the stream so
-	// "how hard the TUI is repainting" can be measured without any help from
-	// the app. ESC[2J (clear screen) / ESC[3J (clear scrollback) occurrences
-	// plus total bytes and the largest 1s byte burst are logged on
-	// disconnect. (Approximate: markers in app text could false-positive.)
-	var (
-		outBytes   int64
-		clear2J    int32
-		clear3J    int32
-		burstBytes int64
-		maxBurst   int64
-		windowEnd  = time.Now().Add(time.Second)
-	)
-	var tail [2]byte // carry so a marker split across two reads is not missed
-	scanBuf := make([]byte, 4096+2)
-	buf := make([]byte, 4096)
-	for {
-		n, err := ptmx.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			outBytes += int64(n)
-			now := time.Now()
-			if now.After(windowEnd) {
-				if burstBytes > maxBurst {
-					maxBurst = burstBytes
-				}
-				burstBytes = 0
-				windowEnd = now.Add(time.Second)
-			}
-			burstBytes += int64(n)
-			scanN := 2 + copy(scanBuf[2:], chunk)
-			scan := scanBuf[:scanN]
-			clear2J += int32(bytes.Count(scan, []byte("\x1b[2J")))
-			clear3J += int32(bytes.Count(scan, []byte("\x1b[3J")))
-			copy(tail[:], scan[len(scan)-2:])
-			// Slow-client backpressure: if the WebSocket write blocks for
-			// more than 2s the browser/network is far behind. Instead of
-			// buffering unboundedly (and making the client fast-forward
-			// through the whole backlog when the network recovers), tear the
-			// connection down: the client auto-reconnects and the fresh tmux
-			// attach resends the full screen — one clean frame instead of a
-			// catch-up rush.
-			state.conn.SetWriteDeadline(now.Add(2 * time.Second))
-			werr := state.writeMessage(websocket.BinaryMessage, chunk)
-			state.conn.SetWriteDeadline(time.Time{})
-			if werr != nil {
-				if ne, ok := werr.(net.Error); ok && ne.Timeout() {
-					logger.Warnf("ws write timeout (slow client, forcing resync): session=%s", sessionName)
-					state.markDead("ws write timeout (slow client)")
-				} else {
-					logger.Errorf("ws write error: session=%s err=%v", sessionName, werr)
-					state.markDead("ws write error")
-				}
-				break
-			}
-		}
-		if err != nil {
-			logger.Errorf("ws tmux read error: session=%s err=%v", sessionName, err)
-			state.markDead("tmux read error")
-			break
-		}
-	}
-
-	if burstBytes > maxBurst {
-		maxBurst = burstBytes
-	}
-	logger.Infof("ws disconnect: session=%s out=%dB clear2J=%d clear3J=%d maxBurst1s=%dB resizes=%d",
-		sessionName, outBytes, clear2J, clear3J, maxBurst, atomic.LoadInt32(&resizeCount))
 }
 
 // ─── WebAuthn handlers ───

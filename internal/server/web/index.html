@@ -145,6 +145,17 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
 .create-row{display:flex;gap:8px;margin-bottom:12px}
 .create-row input{flex:1;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:6px 10px;font-size:13px}
 .create-row input:focus{outline:none;border-color:#58a6ff}
+#vault-dialog{background:#161b22;color:#c9d1d9;border:1px solid #30363d;border-radius:10px;padding:22px;width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow-y:auto;margin:auto;box-sizing:border-box}
+#vault-dialog::backdrop{background:rgba(0,0,0,.72)}
+#vault-dialog [hidden]{display:none!important}
+#vault-dialog h2{font-size:20px;margin:0}
+#vault-dialog h3{font-size:15px;margin:20px 0 10px}
+#vault-dialog p{font-size:13px;color:#8b949e;line-height:1.6;margin:10px 0}
+#vault-dialog label{display:block;font-size:13px;margin:12px 0 6px}
+#vault-dialog input,#vault-dialog select{display:block;width:100%;box-sizing:border-box;padding:10px;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;font:inherit;min-width:0}
+#vault-dialog .vault-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+#vault-dialog .vault-row .btn{min-height:36px}
+#vault-message{min-height:20px;overflow-wrap:anywhere;font-size:13px;margin-top:14px}
 
 /* Status */
 #status{background:#161b22;padding:3px 10px;font-size:11px;color:#8b949e;border-top:1px solid #30363d;flex-shrink:0;display:flex;justify-content:space-between;align-items:center}
@@ -266,6 +277,7 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
     <h3 style="margin-bottom:12px;font-size:16px">⚠️ 确认删除会话</h3>
     <p style="color:#8b949e;font-size:13px;margin-bottom:16px" id="kill-modal-name"></p>
     <input id="kill-modal-pass" type="password" placeholder="输入登录密码确认" style="width:100%;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:14px;margin-bottom:8px">
+    <input id="kill-modal-totp" type="text" placeholder="TOTP 验证码" inputmode="numeric" pattern="[0-9]*" maxlength="6" style="display:none;width:100%;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:14px;margin-bottom:8px">
     <div id="kill-modal-error" style="color:#f85149;font-size:12px;margin-bottom:8px;min-height:16px"></div>
     <div style="display:flex;gap:8px">
       <button id="kill-modal-confirm" class="btn btn-red" style="flex:1">确认删除</button>
@@ -302,6 +314,12 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
     <button id="logout-btn" class="btn btn-outline" title="Logout"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
   </div>
 
+  <div id="target-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid #30363d;background:#161b22;font-size:13px">
+    <label for="host-select">主机</label>
+    <select id="host-select" style="max-width:55vw;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:6px"><option value="local">本机</option></select>
+    <span id="target-label" style="color:#8b949e;overflow-wrap:anywhere">尚未连接</span>
+    <button id="vault-open" class="btn btn-outline" style="display:none;margin-left:auto">Vault</button>
+  </div>
   <!-- Activity tab (default) -->
   <div class="tab-content active" id="tab-activity">
     <div id="activity-panel">
@@ -345,6 +363,7 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
   <div class="tab-content" id="tab-plugins">
     <div id="plugin-panel">
       <!-- Plugin list view -->
+      <div id="plugin-scope" style="color:#8b949e;margin-bottom:12px"></div>
       <div id="plugin-list-view">
         <div class="plugin-card" data-plugin="file-manager">
           <div class="plugin-card-header">
@@ -405,6 +424,7 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
           <button id="qc-import" class="key" title="导入命令">📥</button>
           <button id="qc-export" class="key" title="导出命令">📤</button>
         </div>
+        <div id="qc-target" style="padding:8px;color:#8b949e"></div>
         <div id="qc-list" class="qc-list"></div>
         <div id="qc-status" class="qc-status"></div>
       </div>
@@ -455,6 +475,49 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
   </div>
 </div>
 
+<dialog id="vault-dialog" aria-labelledby="vault-title">
+  <div style="display:flex;justify-content:space-between;gap:16px;align-items:center">
+    <h2 id="vault-title">SSH 凭据 Vault</h2>
+    <button id="vault-close" type="button" class="btn btn-outline" aria-label="关闭 Vault">关闭</button>
+  </div>
+  <p id="vault-state" role="status">正在读取状态…</p>
+  <p>口令加密保存。解锁后可自动重连；服务重启后需要重新解锁。锁定会断开所有远端连接，本机终端不受影响。</p>
+  <form id="vault-unlock-form" hidden>
+    <label for="vault-master">Vault 主密码</label>
+    <input id="vault-master" type="password" autocomplete="off" maxlength="1024" required>
+    <div id="vault-confirm-wrap" hidden>
+      <label for="vault-confirm">确认主密码（至少 12 个字符）</label>
+      <input id="vault-confirm" type="password" autocomplete="off" maxlength="1024">
+    </div>
+    <div class="vault-row"><button id="vault-unlock" class="btn btn-green" type="submit">解锁</button></div>
+  </form>
+  <div id="vault-manage" hidden>
+    <div class="vault-row"><button id="vault-lock" type="button" class="btn btn-outline">锁定并断开远端</button></div>
+    <h3>SSH 私钥口令</h3>
+    <p>选择配置中的凭据，输入对应加密私钥的口令。保存、更新或移除口令会断开当前远端连接，请重新连接。</p>
+    <form id="vault-credential-form">
+      <label for="vault-credential">SSH 凭据</label>
+      <select id="vault-credential" required></select>
+      <label for="vault-passphrase">私钥口令</label>
+      <input id="vault-passphrase" type="password" autocomplete="off" maxlength="4096" required>
+      <div class="vault-row">
+        <button type="submit" class="btn btn-green">保存口令</button>
+        <button id="vault-remove" type="button" class="btn btn-outline">移除所选口令</button>
+      </div>
+    </form>
+    <h3>修改 Vault 主密码</h3>
+    <form id="vault-password-form">
+      <label for="vault-current">当前主密码</label><input id="vault-current" type="password" autocomplete="off" maxlength="1024" required>
+      <label for="vault-new">新主密码（至少 12 个字符）</label><input id="vault-new" type="password" autocomplete="off" maxlength="1024" required>
+      <label for="vault-new-confirm">确认新主密码</label><input id="vault-new-confirm" type="password" autocomplete="off" maxlength="1024" required>
+      <div class="vault-row"><button type="submit" class="btn btn-outline">修改主密码</button></div>
+    </form>
+  </div>
+  <div class="vault-row"><button id="vault-backup" type="button" class="btn btn-outline" hidden>下载加密备份</button></div>
+  <p>请妥善保存主密码，遗失后无法恢复。备份包含加密口令，恢复时还需要原 SSH 私钥文件。</p>
+  <div id="vault-message" role="status" aria-live="polite"></div>
+</dialog>
+
 <!-- Disconnect overlay -->
 <div id="disconnect-overlay">
   <div class="overlay-icon">⚠</div>
@@ -487,12 +550,41 @@ let ws=null, term=null, fitAddon=null;
 let activeModifiers=new Set();
 let ptySizeSent=false;
 let currentSession=null;
+let selectedHost='local';
+let availableHosts=[];
+let sessionListGeneration=0;
+const sessionListRequests=new Map();
+const tmuxOptionsFetched=new Map();
+const inputEncoder=new TextEncoder();
+function hostName(id){return availableHosts.find(h=>h.id===id)?.name||id}
+function targetName(t=currentSession){return t?`${hostName(t.host)} / ${t.name}`:'尚未连接'}
+function hostApi(host=selectedHost){return '/api/hosts/'+encodeURIComponent(host)}
+function releaseTarget(){
+  resetReconnectState();currentSession=null;
+  if(ws){const old=ws;ws=null;old.onclose=null;old.close()}
+  connect._rxGen=(connect._rxGen||0)+1;
+  if(typeof resetCopyMode==='function')resetCopyMode();
+  if(term)term.clear();setWsStatus('disconnected');
+  $('target-label').textContent='尚未连接';
+  if(wsTimeoutTimer)clearTimeout(wsTimeoutTimer);
+}
+async function loadHosts(){
+  const result=await api('GET','/api/hosts');availableHosts=result.hosts;
+  const select=$('host-select');select.replaceChildren();
+  availableHosts.forEach(h=>{const option=document.createElement('option');option.value=h.id;option.textContent=h.name+(h.type==='ssh'?' · SSH':'');select.appendChild(option)});
+  if(!availableHosts.some(h=>h.id===selectedHost))selectedHost='local';
+  select.value=selectedHost;renderPlugins();loadSessionsList();
+}
+$('host-select').addEventListener('change',()=>{
+  releaseTarget();selectedHost=$('host-select').value;tmuxModeKeys='';hideKillModal();hideFmDeleteModal();renderPlugins();loadSessionsList();
+});
 let wsTimeoutSec=0;  // 0=disabled (backend ping/pong handles half-open); set via /api/config
 let tmuxModeKeys=''; // 'vi'|'emacs'，来自 /api/config；决定 copy-mode 跳顶/底按键（g/G vs M-< / M->）
 
 // Fetch config from server
 appFetch('/api/config').then(r=>r.ok?r.json():{}).then(c=>{
   if(c.ws_timeout_sec)wsTimeoutSec=c.ws_timeout_sec;
+  $('kill-modal-totp').style.display=c.totp_enabled?'block':'none';
   if(c.sentry_dsn)Sentry.init(c.sentry_dsn);
   if(c.tmux_mode_keys)tmuxModeKeys=c.tmux_mode_keys;
 }).catch(()=>{});
@@ -524,11 +616,12 @@ function setWsStatus(state){
 const RX_COALESCE_MS=50;
 let autoReconnectTimer=null;
 let reconnectAttempts=0;
+let reconnectBlocked=false;
 const MAX_RECONNECT_DELAY=30000;  // 最大 30s
 const MAX_RECONNECT_ATTEMPTS=8;   // 超过此次数后弹 overlay 让用户手动介入
 function scheduleAutoReconnect(){
   // 只在有 session 时自动重连
-  if(!currentSession)return;
+  if(!currentSession||reconnectBlocked||appView.style.display!=='flex')return;
   // 已有 pending 重连则跳过
   if(autoReconnectTimer)return;
   // 超过最大重连次数: 停止自动重连, 弹 overlay 让用户手动介入
@@ -540,14 +633,14 @@ function scheduleAutoReconnect(){
     return;
   }
   // 指数退避: 1s, 2s, 4s, 8s, 16s, 30s, 30s...
-  const delay=Math.min(1000*Math.pow(2,reconnectAttempts),MAX_RECONNECT_DELAY);
+  const delay=Math.min(1000*Math.pow(2,reconnectAttempts),MAX_RECONNECT_DELAY)*(0.8+Math.random()*0.4);
   wsLog('reconnect-scheduled',`attempt=${reconnectAttempts+1} delay=${delay}ms`);
   reconnectAttempts++;
   setWsStatus('connecting');
   status.textContent=`重连中... (${reconnectAttempts})`;
   autoReconnectTimer=setTimeout(()=>{
     autoReconnectTimer=null;
-    connect(currentSession);
+    connect(currentSession,true);
   },delay);
 }
 function resetReconnectState(){
@@ -562,8 +655,9 @@ function api(method,path,body){
   const opts={method,headers:{'Content-Type':'application/json'}};
   if(body) opts.body=JSON.stringify(body);
   return appFetch(path,opts).then(r=>{
-    if(r.status===401){showLogin();return Promise.reject(new Error('session expired'));}
-    return r.ok?r.json():Promise.reject(r);
+    if(r.status===401){showLogin();const error=new Error('登录已过期，请重新登录');error.status=401;error.retryable=false;return Promise.reject(error);}
+    if(r.ok)return r.json();
+    return r.json().catch(()=>({})).then(body=>{const error=new Error(body.error?.message||'请求失败 ('+r.status+')');error.status=r.status;error.code=body.error?.code;error.retryable=body.error?.retryable;throw error});
   });
 }
 
@@ -571,7 +665,13 @@ function api(method,path,body){
 const E='\x1b';
 const SEQ={Esc:E,Tab:'\t',Enter:'\r',Bksp:'\x7f',Up:E+'[A',Down:E+'[B',Right:E+'[C',Left:E+'[D',Home:E+'[H',End:E+'[F',PgUp:E+'[5~',PgDn:E+'[6~',Ins:E+'[2~',Del:E+'[3~',F1:E+'OP',F2:E+'OQ',F3:E+'OR',F4:E+'OS',F5:E+'[15~',F6:E+'[17~',F7:E+'[18~',F8:E+'[19~',F9:E+'[20~',F10:E+'[21~',F11:E+'[23~',F12:E+'[24~'};
 
-function send(d){if(ws?.readyState===WebSocket.OPEN)ws.send(d)}
+function send(d){
+  const socket=ws;
+  if(!socket||socket.readyState!==WebSocket.OPEN||!socket._readyConfirmed||!currentSession||currentSession.host!==selectedHost)return false;
+  const bytes=typeof d==='string'?inputEncoder.encode(d):d;
+  for(let i=0;i<bytes.length;i+=32768)socket.send(bytes.subarray(i,i+32768));
+  return true;
+}
 function sendKey(k){
   if(!ws||ws.readyState!==WebSocket.OPEN)return;
   let d='';
@@ -583,7 +683,7 @@ function sendKey(k){
     const c=k.toUpperCase().charCodeAt(0);
     d=c>=65&&c<=90?String.fromCharCode(c-64):k;
   }else d=k;
-  ws.send(d);
+  send(d);
 }
 
 // ─── Tabs ───
@@ -653,7 +753,7 @@ function updateModStatus(){modStatus.textContent=[...activeModifiers].join('+')?
 
 function sendSeq(...bytes){
   if(!ws||ws.readyState!==WebSocket.OPEN)return;
-  bytes.forEach((b,i)=>setTimeout(()=>ws.send(b),i*30));
+  const socket=ws;bytes.forEach((b,i)=>setTimeout(()=>{if(ws===socket)send(b)},i*30));
 }
 
 // ─── Toolbar ───
@@ -687,7 +787,7 @@ function buildToolbar(){
         el.dataset.action=k.action;
         el.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();doScrollAction(k.action);blurTerminal()});
       }else if(k.combo){
-        el.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(!ws||ws.readyState!==WebSocket.OPEN)return;for(const p of parseCombo(k.combo))ws.send(p);blurTerminal()});
+        el.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(!ws||ws.readyState!==WebSocket.OPEN)return;for(const p of parseCombo(k.combo))send(p);blurTerminal()});
       }else{
         el.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();sendKey(k.send||k.label);blurTerminal()});
       }
@@ -720,7 +820,7 @@ function doScrollAction(action){
   if(isToggle){
     if(copyModeActive){
       // Exit copy mode
-      ws.send('q');
+      send('q');
       copyModeActive=false;
       document.querySelectorAll('.key.buf-active').forEach(el=>el.classList.remove('buf-active'));
     }else{
@@ -915,14 +1015,17 @@ async function doLogin(){
   finally{btn.disabled=false;btn.classList.remove('loading');if(!okEl.textContent)btn.innerHTML='<span class="spinner"></span><span class="btn-text">Login</span>'}
 }
 
-async function checkSession(){try{const r=await appFetch('/api/sessions');if(r.ok)showApp()}catch(e){}}
+async function checkSession(){try{const r=await appFetch('/api/hosts');if(r.ok)showApp()}catch(e){}}
+
+function showLogin(){releaseTarget();document.dispatchEvent(new Event('webtmux-login-required'));appView.style.display='none';loginView.style.display='flex'}
 
 function showApp(){
   loginView.style.display='none';appView.style.display='flex';
   $('toolbar').style.display='block';$('mod-row').style.display='block';
-  buildToolbar();buildModRow();initTerminal();loadSessionsList();
+  buildToolbar();buildModRow();initTerminal();loadHosts().catch(e=>{$('sessions-list').textContent=e.message});
   updateFpButton();
   loadActivities(); // Load activity feed on app start
+  document.dispatchEvent(new Event('webtmux-authenticated'));
 }
 
 function initTerminal(){
@@ -1128,7 +1231,7 @@ async function loadActivities() {
           document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
           document.querySelector('[data-tab="terminal"]').classList.add('active');
           $('tab-terminal').classList.add('active');
-          connectSession(act.session);
+          connectSession({host:act.host_id||'local',id:act.session,name:act.session});
         } else if (act.type === 'file_upload' || act.type === 'mkdir') {
           // Switch to plugins and open file manager
           document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -1151,45 +1254,52 @@ $('refresh-activity').addEventListener('click', loadActivities);
 
 // ─── Session management ───
 async function loadSessionsList(){
-  const el=$('sessions-list');el.innerHTML='';
-  try{
-    const ss=await api('GET','/api/sessions');
-    if(!ss||ss.length===0){el.innerHTML='<div style="color:#8b949e;text-align:center;padding:24px">No sessions. Create one above.</div>';return}
-    ss.forEach(s=>{
-      const card=document.createElement('div');
-      card.className='session-card'+(s.attached>0?' attached':'');
-      card.innerHTML=`<div><div class="name">${esc(s.name)}</div><div class="info">${s.windows} windows · ${s.attached} attached</div></div><div class="actions"><button class="btn btn-blue btn-connect" data-name="${esc(s.name)}">Connect</button><button class="btn btn-red btn-kill" data-name="${esc(s.name)}">Kill</button></div>`;
-      el.appendChild(card);
-    });
-    el.querySelectorAll('.btn-connect').forEach(b=>b.addEventListener('click',()=>connectSession(b.dataset.name)));
-    el.querySelectorAll('.btn-kill').forEach(b=>b.addEventListener('click',()=>showKillModal(b.dataset.name)));;
-  }catch(e){
-    // A 503 means tmux is unreachable (wrong/mismatched tmux client, dead
-    // socket). Showing "No sessions" for that is a lie that hides the real
-    // fault, so say what actually happened and let the user act.
-    if(e&&e.status===503){
-      const warn=e.headers&&e.headers.get('X-Webtmux-Warning');
-      el.innerHTML='<div style="color:#f85149;text-align:center;padding:24px">tmux 服务不可达，无法列出会话。<br><span style="color:#8b949e;font-size:12px">请检查 tmux 客户端版本是否与服务端一致。</span>'+
-        (warn?'<br><span style="color:#8b949e;font-size:11px">'+esc(warn)+'</span>':'')+'</div>';
-      return;
-    }
-    el.innerHTML='<div style="color:#f85149">Failed to load sessions</div>';
+  const host=selectedHost,existing=sessionListRequests.get(host);
+  if(existing)return existing;
+  const gen=++sessionListGeneration,el=$('sessions-list');
+  if(el.dataset.host!==host||!el.childElementCount){el.textContent='正在连接 '+hostName(host)+'…';el.dataset.host=host}
+  if(Date.now()-(tmuxOptionsFetched.get(host)||0)>60000){
+    tmuxOptionsFetched.set(host,Date.now());
+    api('GET',hostApi(host)+'/tmux-options').then(o=>{if(host===selectedHost)tmuxModeKeys=o.tmux_mode_keys}).catch(()=>{});
+  }
+  const request=(async()=>{
+    try{
+      const result=await api('GET',hostApi(host)+'/sessions');
+      if(host!==selectedHost||gen!==sessionListGeneration)return;
+      el.replaceChildren();el.style.color='';
+      if(result.sessions.length===0){el.textContent='暂无会话，可在上方创建。';return}
+      result.sessions.forEach(session=>{
+        const card=document.createElement('div');card.className='session-card'+(session.attached>0?' attached':'');
+        card.innerHTML=`<div><div class="name">${esc(session.name)}</div><div class="info">${session.windows} windows · ${session.attached} attached</div></div><div class="actions"><button class="btn btn-blue btn-connect">Connect</button><button class="btn btn-red btn-kill">Kill</button></div>`;
+        const target={host,id:session.id,name:session.name};
+        card.querySelector('.btn-connect').addEventListener('click',()=>connectSession(target));
+        card.querySelector('.btn-kill').addEventListener('click',()=>showKillModal(target));el.appendChild(card);
+      });
+    }catch(e){if(host===selectedHost&&gen===sessionListGeneration){el.textContent=hostName(host)+'：'+e.message;el.style.color='#f85149'}}
+  })();
+  sessionListRequests.set(host,request);
+  try{return await request}finally{
+    if(sessionListRequests.get(host)===request)sessionListRequests.delete(host);
+    if(host===selectedHost&&gen!==sessionListGeneration)queueMicrotask(loadSessionsList);
   }
 }
 
 $('create-session-btn').addEventListener('click',async()=>{
   const name=$('new-session-name').value.trim();if(!name)return;
-  await api('POST','/api/sessions/create',{name});
-  $('new-session-name').value='';loadSessionsList();
+  const host=selectedHost,btn=$('create-session-btn');btn.disabled=true;
+  try{await api('POST',hostApi(host)+'/sessions/create',{name});if(host===selectedHost){$('new-session-name').value='';loadSessionsList()}}
+  catch(e){$('sessions-list').textContent=hostName(host)+'：'+e.message}finally{btn.disabled=false}
 });
 $('new-session-name').addEventListener('keydown',e=>{if(e.key==='Enter')$('create-session-btn').click()});
 
 // ─── Kill confirmation modal ───
 let killTargetName='';
-function showKillModal(name){
-  killTargetName=name;
-  $('kill-modal-name').textContent=`会话: ${name}`;
+let killTarget=null;
+function showKillModal(target){
+  killTarget=target;killTargetName=target.name;
+  $('kill-modal-name').textContent='删除 '+targetName(target)+'？';
   $('kill-modal-pass').value='';
+  $('kill-modal-totp').value='';
   $('kill-modal-error').textContent='';
   $('kill-modal').style.display='flex';
   $('kill-modal-fp').style.display=webauthnRegistered?'inline-flex':'none';
@@ -1197,23 +1307,28 @@ function showKillModal(name){
 }
 function hideKillModal(){
   $('kill-modal').style.display='none';
-  killTargetName='';
+  killTargetName='';killTarget=null;
 }
 $('kill-modal-cancel').addEventListener('click',hideKillModal);
 $('kill-modal').addEventListener('click',e=>{if(e.target===$('kill-modal'))hideKillModal()});
 $('kill-modal-pass').addEventListener('keydown',e=>{if(e.key==='Enter')$('kill-modal-confirm').click()});
 $('kill-modal-confirm').addEventListener('click',async()=>{
+  const target=killTarget;
+  if(!target)return;
   const pass=$('kill-modal-pass').value.trim();
   if(!pass){$('kill-modal-error').textContent='请输入密码';return}
-  // Verify password first
+  const totpCode=$('kill-modal-totp').value.trim();
+  if($('kill-modal-totp').style.display!=='none'&&!totpCode){$('kill-modal-error').textContent='请输入 TOTP 验证码';return}
+  // Verify credentials without issuing a new login or disconnecting terminals.
   try{
-    const res=await appFetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pass})});
-    if(!res.ok){$('kill-modal-error').textContent='密码错误';return}
+    const res=await appFetch(appPath('/api/auth/verify'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pass,totp_code:totpCode})});
+    if(!res.ok){$('kill-modal-error').textContent=res.status===401?'密码或 TOTP 验证失败':'验证失败';return}
   }catch(e){$('kill-modal-error').textContent='验证失败';return}
-  await api('POST','/api/sessions/kill',{name:killTargetName});
-  hideKillModal();loadSessionsList();
+  if(killTarget!==target)return;
+  try{await api('POST',hostApi(target.host)+'/sessions/kill',{session_id:target.id});hideKillModal();loadSessionsList()}catch(e){$('kill-modal-error').textContent=e.message}
 });
 $('kill-modal-fp').addEventListener('click',async()=>{
+  const target=killTarget;if(!target)return;
   try{
     const optRes=await appFetch('/api/webauthn/login/start');
     if(!optRes.ok){$('kill-modal-error').textContent='指纹不可用';return}
@@ -1222,7 +1337,8 @@ $('kill-modal-fp').addEventListener('click',async()=>{
     const cred=await navigator.credentials.get({publicKey:{challenge:b64ToBuf(pk.challenge),timeout:pk.timeout,rpId:pk.rpId,allowCredentials:(pk.allowCredentials||[]).map(c=>({type:c.type,id:b64ToBuf(c.id),transports:c.transports})),userVerification:pk.userVerification||'preferred'}});
     const authRes=await appFetch('/api/webauthn/login/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:cred.id,rawId:bufToB64(cred.rawId),type:cred.type,response:{authenticatorData:bufToB64(cred.response.authenticatorData),clientDataJSON:bufToB64(cred.response.clientDataJSON),signature:bufToB64(cred.response.signature)}})});
     if(!authRes.ok){$('kill-modal-error').textContent='指纹验证失败';return}
-    await api('POST','/api/sessions/kill',{name:killTargetName});
+    if(killTarget!==target)return;
+    await api('POST',hostApi(target.host)+'/sessions/kill',{session_id:target.id});
     hideKillModal();loadSessionsList();
   }catch(e){
     if(e.name==='NotAllowedError')$('kill-modal-error').textContent='指纹验证被取消，或凭证与访问地址不匹配';
@@ -1230,12 +1346,22 @@ $('kill-modal-fp').addEventListener('click',async()=>{
   }
 });
 
-function connectSession(name){
-  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
-  document.querySelectorAll('.tab-content').forEach(t=>t.classList.remove('active'));
-  document.querySelector('[data-tab="terminal"]').classList.add('active');
-  $('tab-terminal').classList.add('active');
-  connect(name);
+async function connectSession(target){
+  const generation=sessionListGeneration;
+  if(typeof target==='string')target={host:selectedHost,name:target};
+  try{
+    if(!target.id||!/^\$[0-9]+$/.test(target.id)){
+      const result=await api('GET',hostApi(target.host)+'/sessions');const found=result.sessions.find(s=>s.name===target.name);
+      if(sessionListGeneration!==generation)return;
+      if(!found)throw new Error('会话已不存在，请刷新列表');target={host:target.host,id:found.id,name:found.name};
+    }
+    if(!availableHosts.some(h=>h.id===target.host))throw new Error('主机已移除');
+    if(selectedHost!==target.host){releaseTarget();selectedHost=target.host;$('host-select').value=selectedHost;renderPlugins();loadSessionsList()}
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(t=>t.classList.remove('active'));
+    document.querySelector('[data-tab="terminal"]').classList.add('active');$('tab-terminal').classList.add('active');
+    connect(target);
+  }catch(e){$('sessions-list').textContent=e.message}
 }
 
 // ─── File Manager Plugin ───
@@ -1244,6 +1370,7 @@ let fmHistory=[];  // Navigation history stack
 let fmShowHidden=false;  // Toggle for hidden files
 let fmDeleteTarget=null;  // {path, isDir}
 async function fmLoadDir(path,pushHistory){
+  if(selectedHost!=='local')return;
   try{
     if(pushHistory!==false&&fmCurrentPath&&fmCurrentPath!==path){fmHistory.push(fmCurrentPath)}
     const r=await appFetch('/api/files?action=list&path='+encodeURIComponent(path));
@@ -1312,6 +1439,7 @@ function fmFormatSize(bytes){
 }
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 async function fmUpload(files){
+  if(selectedHost!=='local')return;
   if(!files||files.length===0)return;
   const status=$('fm-status');status.className='fm-status uploading';status.textContent='上传中...';
   const fd=new FormData();
@@ -1326,6 +1454,7 @@ async function fmUpload(files){
   }catch(e){status.className='fm-status error';status.textContent='上传失败: '+e.message}
 }
 async function fmDelete(path,isDir){
+  if(selectedHost!=='local')return;
   // Directory deletion requires authentication
   if(isDir){
     fmDeleteTarget={path,isDir};
@@ -1341,8 +1470,10 @@ async function fmDelete(path,isDir){
   }catch(e){$('fm-status').textContent='删除失败: '+e.message}
 }
 function fmDownload(path){
+  if(selectedHost!=='local')return;
   window.open(appPath('/api/files?action=download&path='+encodeURIComponent(path)),'_blank')}
 async function fmMkdir(){
+  if(selectedHost!=='local')return;
   const name=prompt('新文件夹名称:');if(!name)return;
   const path=fmCurrentPath+'/'+name;
   try{
@@ -1368,7 +1499,8 @@ $('fm-delete-modal-cancel').addEventListener('click',hideFmDeleteModal);
 $('fm-delete-modal').addEventListener('click',e=>{if(e.target===$('fm-delete-modal'))hideFmDeleteModal()});
 $('fm-delete-modal-pass').addEventListener('keydown',e=>{if(e.key==='Enter')$('fm-delete-modal-confirm').click()});
 $('fm-delete-modal-confirm').addEventListener('click',async()=>{
-  if(!fmDeleteTarget)return;
+  const target=fmDeleteTarget;
+  if(!target||selectedHost!=='local')return;
   const pass=$('fm-delete-modal-pass').value.trim();
   if(!pass){$('fm-delete-modal-error').textContent='请输入密码';return}
   try{
@@ -1376,14 +1508,16 @@ $('fm-delete-modal-confirm').addEventListener('click',async()=>{
     if(!res.ok){$('fm-delete-modal-error').textContent='密码错误';return}
   }catch(e){$('fm-delete-modal-error').textContent='验证失败';return}
   try{
-    const r=await appFetch('/api/files?action=delete-dir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:fmDeleteTarget.path})});
+    if(fmDeleteTarget!==target||selectedHost!=='local')return;
+    const r=await appFetch('/api/files?action=delete-dir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:target.path})});
     if(r.ok){$('fm-status').textContent='已删除';fmLoadDir(fmCurrentPath)}
     else{const d=await r.json();$('fm-status').textContent='删除失败: '+d.error}
   }catch(e){$('fm-status').textContent='删除失败: '+e.message}
   hideFmDeleteModal();
 });
 $('fm-delete-modal-fp').addEventListener('click',async()=>{
-  if(!fmDeleteTarget)return;
+  const target=fmDeleteTarget;
+  if(!target||selectedHost!=='local')return;
   try{
     const optRes=await appFetch('/api/webauthn/login/start');
     if(!optRes.ok){$('fm-delete-modal-error').textContent='指纹不可用';return}
@@ -1392,7 +1526,8 @@ $('fm-delete-modal-fp').addEventListener('click',async()=>{
     const cred=await navigator.credentials.get({publicKey:{challenge:b64ToBuf(pk.challenge),timeout:pk.timeout,rpId:pk.rpId,allowCredentials:(pk.allowCredentials||[]).map(c=>({type:c.type,id:b64ToBuf(c.id),transports:c.transports})),userVerification:pk.userVerification||'preferred'}});
     const authRes=await appFetch('/api/webauthn/login/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:cred.id,rawId:bufToB64(cred.rawId),type:cred.type,response:{authenticatorData:bufToB64(cred.response.authenticatorData),clientDataJSON:bufToB64(cred.response.clientDataJSON),signature:bufToB64(cred.response.signature)}})});
     if(!authRes.ok){$('fm-delete-modal-error').textContent='指纹验证失败';return}
-    const r=await appFetch('/api/files?action=delete-dir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:fmDeleteTarget.path})});
+    if(fmDeleteTarget!==target||selectedHost!=='local')return;
+    const r=await appFetch('/api/files?action=delete-dir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:target.path})});
     if(r.ok){$('fm-status').textContent='已删除';fmLoadDir(fmCurrentPath)}
     else{const d=await r.json();$('fm-status').textContent='删除失败: '+d.error}
   }catch(e){
@@ -1420,6 +1555,7 @@ fmArea.addEventListener('drop',e=>{e.preventDefault();fmArea.classList.remove('d
 let qcCommands=JSON.parse(localStorage.getItem('webtmux-qc')||'[]');
 function qcSave(){localStorage.setItem('webtmux-qc',JSON.stringify(qcCommands))}
 function qcRender(){
+  $('qc-target').textContent='运行目标：'+targetName();
   const el=$('qc-list');el.innerHTML='';
   if(qcCommands.length===0){
     el.innerHTML='<div style="text-align:center;padding:20px;color:#8b949e">点击 + 添加常用命令</div>';
@@ -1439,8 +1575,8 @@ function qcRender(){
       e.stopPropagation();
       const cmd=qcCommands[btn.dataset.idx];
       if(ws&&ws.readyState===WebSocket.OPEN){
-        ws.send(cmd.command+'\n');
-        $('qc-status').textContent='已执行: '+cmd.command;
+        if(send(cmd.command+'\n'))$('qc-status').textContent='已发送到 '+targetName();
+        else $('qc-status').textContent='终端尚未就绪，未执行';
       }else{$('qc-status').textContent='未连接，无法执行'}
     });
   });
@@ -1498,6 +1634,7 @@ $('qc-export').addEventListener('click',qcExport);
 // ─── System Monitor Plugin ───
 let smAutoRefresh=null;
 async function smRefresh(){
+  if(selectedHost!=='local')return;
   try{
     const r=await appFetch('/api/system');
     if(!r.ok)throw new Error('请求失败');
@@ -1534,6 +1671,10 @@ $('sm-refresh').addEventListener('click',smRefresh);
 $('sm-auto').addEventListener('click',smToggleAuto);
 // Render plugins - show plugin list
 function renderPlugins(){
+  const remote=selectedHost!=='local';
+  if(typeof smAutoRefresh!=='undefined'&&smAutoRefresh){clearInterval(smAutoRefresh);smAutoRefresh=null}
+  document.querySelectorAll('[data-plugin="file-manager"],[data-plugin="system-monitor"]').forEach(card=>{card.style.display=remote?'none':''});
+  $('plugin-scope').textContent=remote?'当前主机 '+hostName(selectedHost)+'：文件管理与系统监控暂不支持远端。':'文件管理与系统监控操作本机。';
   $('plugin-list-view').style.display='block';
   $('file-manager-view').style.display='none';
   $('quick-commands-view').style.display='none';
@@ -1544,6 +1685,7 @@ function initPluginHandlers(){
   document.querySelectorAll('.plugin-card[data-plugin]').forEach(card=>{
     card.addEventListener('click',()=>{
       const plugin=card.dataset.plugin;
+      if(selectedHost!=='local'&&plugin!=='quick-commands')return;
       if(plugin==='file-manager'){
         $('plugin-list-view').style.display='none';
         $('file-manager-view').style.display='flex';
@@ -1563,48 +1705,34 @@ function initPluginHandlers(){
 initPluginHandlers();
 
 // ─── Connection ───
-function connect(name){
-  hideDisconnectOverlay();
-  resetReconnectState();  // 用户主动连接/重连，重置退避状态
+function connect(target,automatic=false){
+  if(!target||target.host!==selectedHost)return;
+  hideDisconnectOverlay();if(!automatic){reconnectBlocked=false;resetReconnectState()}
   if(ws){ws.onclose=null;ws.close()}
-  currentSession=name;
-  ptySizeSent=false;
-  wsLog('connect',name);
-  // [fix] 重连时清理合帧缓冲区，避免旧连接残留数据 + 未 flush 的 rAF 导致新连接不渲染
-  connect._rxBuf=[]; connect._rxScheduled=false; connect._rxBytes=0;
-  connect._rxGen=(connect._rxGen||0)+1;  // 代次标记：使旧的 rAF 回调失效
-  // [fix] 重连时清空终端旧内容，避免旧缓冲区与新连接整屏重发叠加导致混乱
-  if(term)term.clear();
+  resetCopyMode();
+  currentSession=target;ptySizeSent=false;
+  term.options.disableStdin=true;
+  status.textContent='等待 '+targetName(target)+' 就绪…';
+  connect._rxBuf=[];connect._rxScheduled=false;connect._rxBytes=0;connect._rxGen=(connect._rxGen||0)+1;
+  if(term)term.clear();fitAddon.fit();
+  $('target-label').textContent=targetName(target);
   const proto=location.protocol==='https:'?'wss:':'ws:';
-  setWsStatus('connecting');
-  ws=new WebSocket(`${proto}//${location.host}${appPath('/ws')}?session=${encodeURIComponent(name)}`);
-  ws.binaryType='arraybuffer';
-  ws.onopen=()=>{
-    wsLog('open',name);
-    // [fix] onopen 只代表 WS 握手成功，不代表后端 attach 成功/连接健康。
-    // 保持 connecting(黄闪) 直到收到首帧数据，避免 attach 失败/half-open 时误显绿色。
-    resetReconnectState();  // 握手成功，重置退避
-    status.textContent=`握手完成: ${name}`;
-    setTimeout(()=>{
-      const oldCols=term.cols,oldRows=term.rows;
-      fitAddon.fit();
-      sendResize();
-      if(term.cols!==oldCols||term.rows!==oldRows)sendResize();
-    },200);
-    ptySizeSent=true;
-    resetWsTimeout();
-  };
-  ws.onerror=e=>{
-    wsLog('error',ws?`readyState=${ws.readyState}`:'null');
-    // [fix] 网络异常（半开连接/DNS失败等）时主动关闭，触发 onclose
-    if(ws&&ws.readyState===WebSocket.OPEN){
-      try{ws.close(1006,'network error')}catch(e){}
+  const params=new URLSearchParams({host:target.host,session_id:target.id,cols:Math.max(2,term.cols),rows:Math.max(1,term.rows)});
+  const socket=new WebSocket(`${proto}//${location.host}${appPath('/ws')}?${params}`,'webtmux.v2');
+  ws=socket;socket.binaryType='arraybuffer';socket._retryable=true;setWsStatus('connecting');
+  socket.onopen=()=>{if(ws!==socket)return;status.textContent='正在连接 '+targetName(target);resetWsTimeout()};
+  socket.onerror=()=>{if(ws===socket)wsLog('error','WebSocket connection failed')};
+  socket.onmessage=e=>{
+    if(ws!==socket)return;
+    if(typeof e.data==='string'){
+      try{const event=JSON.parse(e.data);
+        if(event.type==='ready')markTerminalReady(socket,target);
+        if(event.type==='error'){socket._retryable=!!event.error.retryable;reconnectBlocked=!socket._retryable;socket._failure=event.error.message;status.textContent=event.error.message}
+      }catch(err){socket._retryable=false;socket.close(1008,'invalid control event')}
+      return;
     }
-  };
-  ws.onmessage=e=>{
-    // [fix] 首帧数据到达才确认 connected(绿)：握手成功 + attach 成功 + 有真实输出
-    if(!ws._readyConfirmed){ws._readyConfirmed=true;setWsStatus('connected');status.textContent=`Connected: ${currentSession}`;}
-    const buf=e.data instanceof ArrayBuffer?new Uint8Array(e.data):(typeof e.data==='string'?new TextEncoder().encode(e.data):e.data);
+    markTerminalReady(socket,target);
+    const buf=new Uint8Array(e.data);
     // [fix] 合帧：同一窗口内到达的多个 chunk 先累积，统一一次性 write。
     // 重连时 connect._rxGen 递增，使旧连接的定时器回调失效。
     // 节流：RX_COALESCE_MS=50ms (~20fps)。rAF(16ms)/32ms 时 pi 流式输出仍
@@ -1613,6 +1741,7 @@ function connect(name){
     if(!connect._rxBuf){connect._rxBuf=[];connect._rxScheduled=false;connect._rxBytes=0;}
     connect._rxBuf.push(buf);
     connect._rxBytes+=(buf?.length||e.data?.length||0);
+    if(connect._rxBytes>1048576){connect._rxBuf=[];connect._rxBytes=0;socket.close(4000,'render backlog');return}
     if(!connect._rxScheduled){
       connect._rxScheduled=true;
       const gen=connect._rxGen||0;
@@ -1633,43 +1762,38 @@ function connect(name){
     }
     resetWsTimeout();
   };
-  ws.onclose=e=>{
-    const selfClosed=ws?._selfClosed||false;
-    wsLog('close',`code=${e.code} reason="${e.reason||''}" clean=${e.wasClean}`);
-    setWsStatus('disconnected');
-    status.textContent='Disconnected';
-    if(wsTimeoutTimer)clearTimeout(wsTimeoutTimer);
-    ws=null;
-    resetCopyMode();
-    if(currentSession){
-      // 1000=正常关闭, 不自动重连, 显示 overlay 让用户手动重连
-      if(e.code===1000){
-        // [refresh-fix] 页面隐藏超 5s 的自断（后台防积压）：不弹 overlay，
-        // 回到前台时 visibilitychange 会自动重连，tmux 重发整屏 = 一帧干净画面
-        if(selfClosed){
-          wsLog('close','self-closed (hidden), overlay suppressed; will auto-reconnect on visible');
-          return;
-        }
-        const reason='会话正常断开';
-        showDisconnectOverlay(reason,e.code);
-        return;
-      }
-      // 异常断开: 自动重连, 不弹 overlay (用户无感)
-      scheduleAutoReconnect();
-    }
+  socket.onclose=async e=>{
+    if(ws!==socket)return;
+    const selfClosed=socket._selfClosed||false;
+    ws=null;term.options.disableStdin=true;setWsStatus('disconnected');resetCopyMode();if(wsTimeoutTimer)clearTimeout(wsTimeoutTimer);
+    status.textContent=socket._failure||'连接已断开';
+    if(!currentSession)return;
+    if(selfClosed)return;
+    if(e.code===1000||e.code===1008||!socket._retryable){reconnectBlocked=true;showDisconnectOverlay(socket._failure||e.reason||'会话已断开',e.code);return}
+    // Browser WS errors hide HTTP response bodies. A REST check reports key,
+    // login and missing-session failures before we decide to retry.
+    try{
+      const result=await api('GET',hostApi(target.host)+'/sessions');
+      if(currentSession!==target||ws)return;
+      if(!result.sessions.some(s=>s.id===target.id)){reconnectBlocked=true;showDisconnectOverlay('会话已不存在，请刷新列表',1008);return}
+    }catch(err){if(currentSession!==target||ws)return;if(err.retryable===false||err.status===401||err.status===404){reconnectBlocked=true;status.textContent=err.message;showDisconnectOverlay(err.message,1008);return}}
+    if(currentSession===target&&!ws)scheduleAutoReconnect();
   };
-  // Only set onData handler once
-  if(!term._onDataSet){
-    term.onData(d=>{if(ws?.readyState===WebSocket.OPEN){ws.send(d);resetWsTimeout()}});
-    term._onDataSet=true;
-  }
+  if(!term._onDataSet){term.onData(d=>{if(send(d))resetWsTimeout()});term._onDataSet=true}
+}
+
+function markTerminalReady(socket,target){
+  if(socket._readyConfirmed)return;
+  socket._readyConfirmed=true;
+  term.options.disableStdin=false;
+  resetReconnectState();setWsStatus('connected');status.textContent='已连接 '+targetName(target);sendResize();
 }
 
 function sendResize(){
-  if(!term||!ws||ws.readyState!==WebSocket.OPEN)return;
+  if(!term||!ws||ws.readyState!==WebSocket.OPEN||!ws._readyConfirmed)return;
   // [refresh-fix] 记录已发送尺寸，供 resize 滞回判断（回摆/小幅抖动识别）
   lastSentCols=term.cols;lastSentRows=term.rows;lastSentAt=Date.now();
-  ws.send(JSON.stringify({cols:term.cols,rows:term.rows}));
+  ws.send(JSON.stringify({type:'resize',cols:term.cols,rows:term.rows}));
 }
 
 // Debounced + hysteresis resize on terminal container size changes.
@@ -1710,10 +1834,9 @@ const resizeObs=new ResizeObserver(()=>{
 if($('terminal-container'))resizeObs.observe($('terminal-container'));
 
 $('logout-btn').addEventListener('click',async()=>{
-  currentSession=null;
-  resetReconnectState();
+  releaseTarget();
   hideDisconnectOverlay();
-  await appFetch('/api/logout');if(ws)ws.close();if(term)term.clear();
+  await appFetch('/api/logout',{method:'POST'});if(ws)ws.close();if(term)term.clear();
   setWsStatus('disconnected');
   activeModifiers.clear();
   modRowInner.querySelectorAll('.key').forEach(k=>k.classList.remove('active-mod'));
@@ -1802,7 +1925,7 @@ $('fingerprint-btn').addEventListener('click',async()=>{
 // Enable fingerprint registration (called from status bar button)
 async function enableFingerprint(){
   try{
-    const optRes=await appFetch('/api/webauthn/register/start');
+    const optRes=await appFetch('/api/webauthn/register/start',{method:'POST'});
     if(!optRes.ok){alert('注册失败');return}
     const options=await optRes.json();
     const pk=options.publicKey||options;
@@ -1867,7 +1990,10 @@ function updateFpButton(){
 await checkWebAuthn();
 checkSession();
 })();
-setInterval(loadSessionsList,10000);
+setInterval(()=>{
+  const sessionsTab=document.querySelector('.tab[data-tab="sessions"]');
+  if(appView.style.display==='flex'&&!document.hidden&&sessionsTab?.classList.contains('active')&&!sessionListRequests.has(selectedHost))loadSessionsList();
+},10000);
 
 // 页面可见性变化处理（手机切后台再切回、切换 tab 等场景）
 // [refresh-fix] 隐藏超过 5s 主动断开 WS：后台时浏览器会节流定时器，
@@ -1898,5 +2024,6 @@ document.addEventListener('visibilitychange',()=>{
   }
 });
 </script>
+<script src="vault.js"></script>
 </body>
 </html>

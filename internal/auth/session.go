@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,7 +31,8 @@ var (
 )
 
 type SessionManager struct {
-	secret []byte
+	secret     []byte
+	generation atomic.Uint64
 }
 
 func NewSessionManager(secret string) *SessionManager {
@@ -122,7 +124,7 @@ func (sm *SessionManager) signNow() string {
 // signAt creates a signature for an explicit timestamp. Used by tests to mint
 // tokens with arbitrary (including future) timestamps.
 func (sm *SessionManager) signAt(ts int64) string {
-	payload := fmt.Sprintf("authenticated:%d:%d", ts, serverStartTime)
+	payload := fmt.Sprintf("authenticated:%d:%d:%d", ts, serverStartTime, sm.generation.Load())
 	mac := hmac.New(sha256.New, sm.secret)
 	mac.Write([]byte(payload))
 	sig := hex.EncodeToString(mac.Sum(nil))
@@ -156,7 +158,7 @@ func (sm *SessionManager) verifyWithExpiry(token string) bool {
 	}
 
 	// Verify HMAC
-	payload := fmt.Sprintf("authenticated:%d:%d", ts, start)
+	payload := fmt.Sprintf("authenticated:%d:%d:%d", ts, start, sm.generation.Load())
 	mac := hmac.New(sha256.New, sm.secret)
 	mac.Write([]byte(payload))
 	expected := mac.Sum(nil)
@@ -193,4 +195,23 @@ func parseToken(token string) (string, int64, int64, bool) {
 		return "", 0, 0, false
 	}
 	return parts[0], ts, start, true
+}
+
+// RevokeAll invalidates previously minted login cookies, including copied cookies.
+func (sm *SessionManager) RevokeAll() { sm.generation.Add(1) }
+
+// ExpiresAt gives long-lived terminal connections the token's hard deadline.
+func (sm *SessionManager) ExpiresAt(r *http.Request) (time.Time, bool) {
+	if !sm.Validate(r) {
+		return time.Time{}, false
+	}
+	cookie, err := r.Cookie(cookieName)
+	if err != nil {
+		return time.Time{}, false
+	}
+	_, ts, _, ok := parseToken(cookie.Value)
+	if !ok {
+		return time.Time{}, false
+	}
+	return time.Unix(ts, 0).Add(SessionTimeout), true
 }

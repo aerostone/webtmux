@@ -14,14 +14,14 @@ import (
 
 // FileEntry represents a file/directory in the listing
 type FileEntry struct {
-	Name    string `json:"name"`
-	Path    string `json:"path"`
-	Size    int64  `json:"size"`
-	IsDir   bool   `json:"is_dir"`
-	IsLink  bool   `json:"is_link"`
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	IsDir      bool   `json:"is_dir"`
+	IsLink     bool   `json:"is_link"`
 	LinkTarget string `json:"link_target,omitempty"`
-	ModTime string `json:"mod_time"`
-	Mode    string `json:"mode"`
+	ModTime    string `json:"mod_time"`
+	Mode       string `json:"mode"`
 }
 
 // validatePath checks if the path is within allowed root directories.
@@ -29,6 +29,10 @@ type FileEntry struct {
 // root "/home/x" matching "/home/xevil") and symlinks are resolved so
 // a link inside a root cannot point outside of it.
 func (s *Server) validatePath(path string) (string, error) {
+	if s.protectedPath(path, false) {
+		return "", fmt.Errorf("access denied: protected application files")
+	}
+
 	// Get allowed roots
 	roots := s.getFileRoots()
 
@@ -111,6 +115,10 @@ func (s *Server) getFileRoots() []string {
 }
 
 func (s *Server) handleFileManager(w http.ResponseWriter, r *http.Request) {
+	if host := r.URL.Query().Get("host"); host != "" && host != "local" {
+		writeJSON(w, 400, map[string]string{"error": "CAPABILITY_UNSUPPORTED"})
+		return
+	}
 	action := r.URL.Query().Get("action")
 
 	switch action {
@@ -362,6 +370,10 @@ func (s *Server) handleFileDelete(w http.ResponseWriter, r *http.Request, isDir 
 		return
 	}
 
+	if s.protectedPath(req.Path, true) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access denied: protected application ancestor"})
+		return
+	}
 	// Check if target exists and is correct type
 	info, err := os.Stat(req.Path)
 	if err != nil {

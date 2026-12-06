@@ -1,0 +1,115 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aerostone/webtmux/internal/tmux"
+	"github.com/gorilla/websocket"
+)
+
+func TestV2LocalTerminalAndReplacement(t *testing.T) {
+	cfg := relayLocalTestConfig(t)
+	cfg.TmuxSocket = fmt.Sprintf("relay-v2-%d", time.Now().UnixNano())
+	manager := tmux.NewManager(cfg.TmuxSocket)
+	if err := manager.CreateSession("work"); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.KillSession("work")
+	srv := httptest.NewServer(New(cfg).Handler)
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	resp, err := client.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"password":"test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	resp, err = client.Get(srv.URL + "/api/hosts/local/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Sessions []struct {
+			ID string `json:"id"`
+		}
+	}
+	err = json.NewDecoder(resp.Body).Decode(&list)
+	resp.Body.Close()
+	if err != nil || len(list.Sessions) != 1 {
+		t.Fatalf("sessions: %+v %v", list, err)
+	}
+	endpoint := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?host=local&session_id=" + url.QueryEscape(list.Sessions[0].ID)
+	dialer := websocket.Dialer{Jar: jar, HandshakeTimeout: time.Second, Subprotocols: []string{"webtmux.v2"}}
+	first, _, err := dialer.Dial(endpoint, http.Header{"Origin": []string{srv.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if first.Subprotocol() != "webtmux.v2" {
+		t.Fatal("v2 not negotiated")
+	}
+	first.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		kind, data, err := first.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == websocket.BinaryMessage && len(data) > 0 {
+			break
+		}
+	}
+	second, _, err := dialer.Dial(endpoint, http.Header{"Origin": []string{srv.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	verifyBad, err := client.Post(srv.URL+"/api/auth/verify", "application/json", strings.NewReader(`{"password":"wrong"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyBad.Body.Close()
+	if verifyBad.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad credential verification status=%d, want 401", verifyBad.StatusCode)
+	}
+	verify, err := client.Post(srv.URL+"/api/auth/verify", "application/json", strings.NewReader(`{"password":"test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify.Body.Close()
+	if verify.StatusCode != http.StatusOK || len(verify.Cookies()) != 0 {
+		t.Fatalf("credential verification status=%d cookies=%v", verify.StatusCode, verify.Cookies())
+	}
+	for {
+		_, _, err := first.ReadMessage()
+		if err != nil {
+			if !websocket.IsCloseError(err, 1000) {
+				t.Fatalf("unexpected replacement: %v", err)
+			}
+			break
+		}
+	}
+	second.SetReadDeadline(time.Now().Add(3 * time.Second))
+	second.WriteJSON(map[string]any{"type": "resize", "cols": 100, "rows": 30})
+	second.WriteMessage(websocket.BinaryMessage, []byte("printf 'relay_marker_123\\n'\r"))
+	var text strings.Builder
+	for {
+		kind, data, err := second.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == websocket.BinaryMessage {
+			text.Write(data)
+		}
+		if strings.Contains(text.String(), "relay_marker_123") {
+			break
+		}
+	}
+}

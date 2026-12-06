@@ -24,36 +24,38 @@ func expandHome(path string) string {
 }
 
 type Config struct {
-	ListenAddr        string   `json:"listen_addr" yaml:"listen_addr"`
-	BasePath          string   `json:"base_path" yaml:"base_path"`
-	TLSCertFile       string   `json:"tls_cert_file" yaml:"tls_cert_file"`
-	TLSKeyFile        string   `json:"tls_key_file" yaml:"tls_key_file"`
-	TLSEnabled        bool     `json:"tls_enabled" yaml:"tls_enabled"`
-	TLSClientCAFile   string   `json:"tls_client_ca_file" yaml:"tls_client_ca_file"`
-	TLSClientAuth     string   `json:"tls_client_auth" yaml:"tls_client_auth"`
-	NoTLS             bool     `json:"no_tls" yaml:"no_tls"`
-	TrustedProxyCIDRs []string `json:"trusted_proxy_cidrs" yaml:"trusted_proxy_cidrs"`
-	TmuxSocket        string   `json:"tmux_socket" yaml:"tmux_socket"`
-	IPWhitelist       []string `json:"ip_whitelist" yaml:"ip_whitelist"`
-	TOTPEnabled       bool     `json:"totp_enabled" yaml:"totp_enabled"`
-	TOTPSecret        string   `json:"totp_secret" yaml:"totp_secret"`
-	AuthUser          string   `json:"auth_user" yaml:"auth_user"`
-	AuthPass          string   `json:"auth_pass" yaml:"auth_pass"`
-	SessionSecret     string   `json:"session_secret" yaml:"session_secret"`
-	MaxLoginAttempts  int      `json:"max_login_attempts" yaml:"max_login_attempts"`
-	LoginWindowSec    int      `json:"login_window_sec" yaml:"login_window_sec"`
-	LoginLockoutSec   int      `json:"login_lockout_sec" yaml:"login_lockout_sec"`
-	WSTimeoutSec      int      `json:"ws_timeout_sec" yaml:"ws_timeout_sec"`
-	AllowAllOrigins   bool     `json:"allow_all_origins" yaml:"allow_all_origins"`
-	WebAuthnRPID      string   `json:"webauthn_rpid" yaml:"webauthn_rpid"`
-	WebAuthnOrigin    string   `json:"webauthn_origin" yaml:"webauthn_origin"`
-	WebAuthnDir       string   `json:"webauthn_dir" yaml:"webauthn_dir"`
-	FileRoots         []string `json:"file_roots" yaml:"file_roots"`
-	SentryDSN         string   `json:"sentry_dsn" yaml:"sentry_dsn"`
-	SessionTimeoutSec int      `json:"session_timeout_sec" yaml:"session_timeout_sec"`
-	LogLevel          string   `json:"log_level" yaml:"log_level"`               // DEBUG, INFO, WARN, ERROR
-	LogDir            string   `json:"log_dir" yaml:"log_dir"`                   // log file directory, empty = temp
-	LogMaxAgeDays     int      `json:"log_max_age_days" yaml:"log_max_age_days"` // days to keep logs (default 3)
+	SourceFile        string      `json:"-" yaml:"-"`
+	Relay             RelayConfig `json:"-" yaml:"relay"`
+	ListenAddr        string      `json:"listen_addr" yaml:"listen_addr"`
+	BasePath          string      `json:"base_path" yaml:"base_path"`
+	TLSCertFile       string      `json:"tls_cert_file" yaml:"tls_cert_file"`
+	TLSKeyFile        string      `json:"tls_key_file" yaml:"tls_key_file"`
+	TLSEnabled        bool        `json:"tls_enabled" yaml:"tls_enabled"`
+	TLSClientCAFile   string      `json:"tls_client_ca_file" yaml:"tls_client_ca_file"`
+	TLSClientAuth     string      `json:"tls_client_auth" yaml:"tls_client_auth"`
+	NoTLS             bool        `json:"no_tls" yaml:"no_tls"`
+	TrustedProxyCIDRs []string    `json:"trusted_proxy_cidrs" yaml:"trusted_proxy_cidrs"`
+	TmuxSocket        string      `json:"tmux_socket" yaml:"tmux_socket"`
+	IPWhitelist       []string    `json:"ip_whitelist" yaml:"ip_whitelist"`
+	TOTPEnabled       bool        `json:"totp_enabled" yaml:"totp_enabled"`
+	TOTPSecret        string      `json:"totp_secret" yaml:"totp_secret"`
+	AuthUser          string      `json:"auth_user" yaml:"auth_user"`
+	AuthPass          string      `json:"auth_pass" yaml:"auth_pass"`
+	SessionSecret     string      `json:"session_secret" yaml:"session_secret"`
+	MaxLoginAttempts  int         `json:"max_login_attempts" yaml:"max_login_attempts"`
+	LoginWindowSec    int         `json:"login_window_sec" yaml:"login_window_sec"`
+	LoginLockoutSec   int         `json:"login_lockout_sec" yaml:"login_lockout_sec"`
+	WSTimeoutSec      int         `json:"ws_timeout_sec" yaml:"ws_timeout_sec"`
+	AllowAllOrigins   bool        `json:"allow_all_origins" yaml:"allow_all_origins"`
+	WebAuthnRPID      string      `json:"webauthn_rpid" yaml:"webauthn_rpid"`
+	WebAuthnOrigin    string      `json:"webauthn_origin" yaml:"webauthn_origin"`
+	WebAuthnDir       string      `json:"webauthn_dir" yaml:"webauthn_dir"`
+	FileRoots         []string    `json:"file_roots" yaml:"file_roots"`
+	SentryDSN         string      `json:"sentry_dsn" yaml:"sentry_dsn"`
+	SessionTimeoutSec int         `json:"session_timeout_sec" yaml:"session_timeout_sec"`
+	LogLevel          string      `json:"log_level" yaml:"log_level"`               // DEBUG, INFO, WARN, ERROR
+	LogDir            string      `json:"log_dir" yaml:"log_dir"`                   // log file directory, empty = temp
+	LogMaxAgeDays     int         `json:"log_max_age_days" yaml:"log_max_age_days"` // days to keep logs (default 3)
 }
 
 func Load() (*Config, error) {
@@ -106,6 +108,7 @@ func loadWithArgs(args []string) (*Config, error) {
 
 	// Layer 1: YAML file (lowest priority)
 	if path := resolveConfigFile(*configFile); path != "" {
+		cfg.SourceFile = path
 		if err := loadYAML(path, cfg); err != nil {
 			return nil, err
 		}
@@ -287,7 +290,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("%s must be a positive duration in seconds", name)
 		}
 	}
-	return nil
+	return c.validateRelay()
 }
 
 func splitCSV(value string) []string {

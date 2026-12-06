@@ -203,17 +203,17 @@ func splitPipe(s string) []string { return strings.Split(s, "|") }
 // restarts: the crashed server's attach children are reparented to init and
 // keep delivering keystrokes to the tmux session.
 //
-// Only *orphans* are killed. Matching is exact on the session name (a naive
-// substring search for "-t dev" would also match "-t dev2"), and an attach
-// is considered orphaned only when its parent process is gone (reparented to
-// init/subreaper) or when its parent is no longer alive. This means:
+// Only *orphans* are killed. Matching is exact on the tmux target and socket
+// (a naive substring search for "-t dev" would also match "-t dev2"), and
+// an attach is considered orphaned only when its parent process is gone
+// (reparented to init/subreaper) or when its parent is no longer alive. This means:
 //   - a user's own `tmux attach` (parent = their shell) is never touched;
 //   - a live sibling webtmux handler's attach is never touched;
 //   - the attach we are about to spawn is never touched (it does not exist yet).
-func KillOrphan(sessionName string) {
+func (m *Manager) KillOrphan(sessionName string) {
 	// List candidate attach clients with their full command lines, then
-	// filter for an exact "-t <name>" argument pair.
-	out, err := exec.Command("pgrep", "-af", "tmux attach-session").Output()
+	// filter for this manager's exact socket and "-t <session ID>" pair.
+	out, err := exec.Command("pgrep", "-af", "tmux .*attach-session").Output()
 	if err != nil {
 		return // no attach clients at all
 	}
@@ -227,7 +227,7 @@ func KillOrphan(sessionName string) {
 		if err != nil || pid == self {
 			continue
 		}
-		if !hasExactSessionArg(fields[1:], sessionName) {
+		if !hasExactTmuxTarget(fields[1:], m.socket, sessionName) {
 			continue
 		}
 		if !isOrphan(pid) {
@@ -238,6 +238,26 @@ func KillOrphan(sessionName string) {
 			logger.Infof("cleanup: killed orphaned attach handler pid=%d session=%s", pid, sessionName)
 		}
 	}
+}
+
+// hasExactTmuxTarget also scopes orphan cleanup to the tmux server selected
+// by this manager. Session IDs are only unique within a server, so matching
+// only -t could kill an unrelated attach from a different socket.
+func hasExactTmuxTarget(argv []string, socket, sessionName string) bool {
+	if !hasExactSessionArg(argv, sessionName) {
+		return false
+	}
+	for i, arg := range argv {
+		switch {
+		case arg == "-L":
+			return socket != "" && i+1 < len(argv) && argv[i+1] == socket
+		case strings.HasPrefix(arg, "-L") && len(arg) > 2:
+			return socket != "" && strings.TrimPrefix(arg, "-L") == socket
+		case arg == "-S" || strings.HasPrefix(arg, "-S"):
+			return false
+		}
+	}
+	return socket == ""
 }
 
 // isOrphan reports whether pid's parent process is gone, i.e. pid has been

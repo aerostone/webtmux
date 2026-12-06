@@ -127,3 +127,26 @@ func TestSessionAllowsSmallFutureSkew(t *testing.T) {
 		t.Fatal("token within clock skew allowance should be accepted")
 	}
 }
+
+func TestSessionRevocationAndExpiry(t *testing.T) {
+	sm := NewSessionManager("test-secret")
+	w := httptest.NewRecorder()
+	sm.SetCookie(w, false)
+	r := httptest.NewRequest("GET", "/ws", nil)
+	r.AddCookie(w.Result().Cookies()[0])
+	expires, ok := sm.ExpiresAt(r)
+	if !ok || !expires.After(time.Now()) {
+		t.Fatal("valid session lacks expiry")
+	}
+	sm.RevokeAll()
+	if sm.Validate(r) {
+		t.Fatal("revoked cookie remains valid")
+	}
+	fresh := httptest.NewRecorder()
+	sm.SetCookie(fresh, false)
+	nr := httptest.NewRequest("GET", "/ws", nil)
+	nr.AddCookie(fresh.Result().Cookies()[0])
+	if !sm.Validate(nr) {
+		t.Fatal("fresh cookie rejected after revocation")
+	}
+}

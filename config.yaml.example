@@ -40,3 +40,32 @@ file_roots: []
 # log_level: "INFO"   # DEBUG, INFO, WARN, ERROR
 # log_dir: ""         # 空表示临时目录
 # log_max_age_days: 3 # 保留天数
+
+# 可选 SSH relay。启用前准备专用私钥和已带外核对的 known_hosts；
+# 浏览器入口必须 HTTPS，同机 Nginx 代理要配置 trusted_proxy_cidrs。
+# 详细部署和权限说明见 docs/ssh-relay.md。
+relay:
+  enabled: false
+#  allowed_origins: ["https://terminal.example.com"] # 仅 origin，不含 /tmux 路径
+#  known_hosts_file: "/etc/webtmux/ssh/known_hosts"
+#  vault_file: "/var/lib/webtmux/vault/credentials.age" # 父目录需预先创建且为服务用户 0700
+#  connect_timeout_sec: 10
+#  command_timeout_sec: 5
+#  keepalive_interval_sec: 15
+#  keepalive_failures: 3
+#  max_connections: 16
+#  max_connections_per_host: 4
+#  credentials:
+#    - id: "dev-a-key"
+#      private_key_file: "/etc/webtmux/ssh/dev-a_ed25519"
+#      # 私钥可以使用 SSH 口令；应用登录后在 Vault 页面录入并加密保存。
+#  hosts:
+#    - id: "dev-a"
+#      name: "开发机 A"
+#      address: "10.20.0.11"
+#      port: 22
+#      user: "alice"
+#      credential_id: "dev-a-key"
+#      allowed_ips: ["10.20.0.11/32"]
+#      tmux_binary: "/usr/bin/tmux"
+#      tmux_socket: "" # tmux -L 的名称；空值使用该远端用户的默认 server
