@@ -79,8 +79,18 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
 #app-view{display:none;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
 
 /* Header */
-#header{background:#161b22;padding:6px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #30363d;flex-shrink:0;flex-wrap:nowrap;overflow:hidden}
+#header{background:#161b22;padding:0 8px;display:flex;align-items:center;gap:4px;border-bottom:1px solid #30363d;flex-shrink:0;flex-wrap:nowrap;min-height:44px}
 #header h1{font-size:14px;font-weight:600;white-space:nowrap}
+#header-menu-toggle{width:40px;height:40px;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#c9d1d9}
+#header-menu-toggle[aria-expanded="true"]{background:#21262d;border-color:#58a6ff}
+#header-menu{position:fixed;top:48px;right:8px;width:min(320px,calc(100vw - 16px));max-height:calc(100dvh - 64px);overflow-y:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;box-shadow:0 12px 32px #0008;padding:12px;z-index:1001}
+#header-menu[hidden]{display:none}
+#header-menu label{display:block;font-size:12px;color:#8b949e;margin-bottom:6px}
+#host-select{width:100%;min-height:44px;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:8px;font-size:14px}
+#header-menu-context{color:#8b949e;font-size:12px;margin:10px 0;overflow-wrap:anywhere}
+.menu-action{width:100%;min-height:44px;display:flex;gap:10px;align-items:center;text-align:left;padding:10px;font-size:14px;background:transparent;border:0;border-radius:6px;color:#c9d1d9;cursor:pointer}
+.menu-action:hover,.menu-action:active{background:#21262d}
+button:focus-visible,select:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
 .btn{border:none;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
 .btn-green{background:#238636;color:#fff}
 .btn-red{background:#da3633;color:#fff}
@@ -88,8 +98,8 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
 .btn-blue{background:#1f6feb;color:#fff}
 
 /* Tabs */
-#tabs{display:flex;background:#161b22;border-bottom:none;flex-shrink:1;overflow-x:auto;scrollbar-width:none}
-.tab{padding:6px 14px;font-size:12px;cursor:pointer;border-bottom:2px solid transparent;color:#8b949e;transition:all .15s}
+#tabs{display:flex;background:#161b22;border-bottom:none;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+.tab{padding:8px;min-width:44px;min-height:43px;font-size:12px;cursor:pointer;background:transparent;border:0;border-bottom:2px solid transparent;color:#8b949e;white-space:nowrap;transition:all .15s}
 .tab:hover{color:#c9d1d9}
 .tab.active{color:#c9d1d9;border-bottom-color:#58a6ff}
 .tab-content{display:none;flex:1;flex-direction:column;overflow:hidden;min-height:0}
@@ -122,28 +132,34 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
 #activity-panel{padding:12px;overflow-y:auto;flex:1}
 #activity-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
 #activity-header h2{font-size:18px;font-weight:600}
-.activity-item{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 14px;margin-bottom:8px;cursor:pointer;transition:all .15s}
+.activity-item{position:relative;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 14px;margin:10px 0 12px;display:flex;gap:10px;cursor:pointer;transition:all .15s}
 .activity-item:hover{border-color:#58a6ff;background:#1c2333}
-.activity-item .activity-icon{display:inline-block;width:32px;height:32px;border-radius:50%;text-align:center;line-height:32px;margin-right:10px;font-size:16px}
+.activity-item .activity-icon{flex:0 0 32px;width:32px;height:32px;border-radius:50%;text-align:center;line-height:32px;font-size:16px}
 .activity-item .activity-icon.login{background:#238636;color:#fff}
 .activity-item .activity-icon.logout{background:#da3633;color:#fff}
 .activity-item .activity-icon.session{background:#1f6feb;color:#fff}
 .activity-item .activity-icon.file{background:#8957e5;color:#fff}
-.activity-item .activity-content{display:inline-block;vertical-align:top;flex:1}
+.activity-item .activity-content{flex:1;min-width:0;overflow-wrap:anywhere}
 .activity-item .activity-title{font-size:14px;font-weight:500;color:#c9d1d9}
 .activity-item .activity-time{font-size:12px;color:#8b949e;margin-top:2px}
-.activity-item .activity-detail{font-size:13px;color:#8b949e;margin-top:4px}
+.activity-item .activity-detail{font-size:13px;color:#8b949e;margin-top:4px;overflow-wrap:anywhere}
+.host-label{position:absolute;right:10px;top:-10px;display:inline-flex;align-items:center;gap:4px;border:1px solid #3d4856;border-radius:4px;padding:1px 6px;font-size:11px;line-height:14px;color:#c9d1d9;background:#21262d;max-width:min(46%,200px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.host-label.remote{background:#13263a;color:#79c0ff;border-color:#264e73}
+.host-label span{overflow:hidden;text-overflow:ellipsis}
 .activity-item .activity-path{font-size:12px;color:#58a6ff;margin-top:2px;font-family:monospace}
 
 /* Session panel */
 #sessions-panel{padding:12px;overflow-y:auto;flex:1}
-.session-card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px 14px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between}
+.session-card{position:relative;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px 12px;margin:10px 0 12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.session-card > div:first-of-type{min-width:0}
 .session-card .name{font-weight:600;font-size:14px;color:#58a6ff}
+.session-card .name{overflow-wrap:anywhere}
 .session-card .info{font-size:12px;color:#8b949e;margin-top:2px}
-.session-card .actions{display:flex;gap:6px}
+.session-card .actions{display:flex;gap:6px;flex-shrink:0}
+.session-card .actions button{min-height:40px;padding:6px 10px}
 .session-card.attached .name::after{content:" (attached)";color:#f0883e;font-weight:400}
 .create-row{display:flex;gap:8px;margin-bottom:12px}
-.create-row input{flex:1;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:6px 10px;font-size:13px}
+.create-row input{flex:1;min-width:0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:6px 10px;font-size:13px}
 .create-row input:focus{outline:none;border-color:#58a6ff}
 #vault-dialog{background:#161b22;color:#c9d1d9;border:1px solid #30363d;border-radius:10px;padding:22px;width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow-y:auto;margin:auto;box-sizing:border-box}
 #vault-dialog::backdrop{background:rgba(0,0,0,.72)}
@@ -156,6 +172,23 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
 #vault-dialog .vault-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
 #vault-dialog .vault-row .btn{min-height:36px}
 #vault-message{min-height:20px;overflow-wrap:anywhere;font-size:13px;margin-top:14px}
+#connections-dialog{margin:auto;width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:16px;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:8px;overflow-y:auto}
+#connections-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+#connections-dialog::backdrop{background:#000b}
+.connections-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0}
+.connections-header h2{font-size:18px}
+#connections-dialog .btn{min-height:40px}
+.connections-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0;flex-shrink:0}
+.connections-body{min-height:0;overflow-y:auto;padding-top:2px}
+#connections-host{background:#161b22;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:8px;min-height:40px;min-width:0;max-width:100%;flex:1}
+#connections-summary,#connections-message,.connections-empty,.connections-note{font-size:12px;line-height:1.6;color:#8b949e;margin:8px 0}
+#connections-dialog h3{font-size:14px;margin:16px 0 8px}
+.connection-event{position:relative;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:12px;margin:10px 0 12px;font-size:13px}
+.connection-title{min-height:20px;overflow-wrap:anywhere}
+.connection-state{font-weight:600;color:#c9d1d9}
+.connection-state.connected{color:#3fb950}.connection-state.failed{color:#f85149}.connection-state.connecting{color:#d29922}
+.connection-detail{color:#8b949e;line-height:1.6;margin-top:6px;overflow-wrap:anywhere}
+#target-label{min-width:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0 8px}
 
 /* Status */
 #status{background:#161b22;padding:3px 10px;font-size:11px;color:#8b949e;border-top:1px solid #30363d;flex-shrink:0;display:flex;justify-content:space-between;align-items:center}
@@ -248,7 +281,7 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
 .sm-status{padding:6px 8px;font-size:11px;color:#8b949e;border-top:1px solid #21262d;min-height:20px}
 
 @media(max-width:768px){
-  #header{padding:5px 8px;gap:6px}
+  #header{padding:0 8px;gap:6px}
   #header h1{font-size:13px}
   .key{padding:5px 8px;font-size:11px;min-height:34px}
 }
@@ -306,19 +339,21 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
   <div id="header">
     <h1 id="ws-dot" class="disconnected" title="点击重新连接">webtmux</h1>
     <div id="tabs">
-      <div class="tab active" data-tab="activity">Activity</div>
-      <div class="tab" data-tab="terminal">Terminal</div>
-      <div class="tab" data-tab="sessions">Sessions</div>
-      <div class="tab" data-tab="plugins">Plugins</div>
+      <button type="button" class="tab active" data-tab="activity">记录</button>
+      <button type="button" class="tab" data-tab="terminal">终端</button>
+      <button type="button" class="tab" data-tab="sessions">会话</button>
+      <button type="button" class="tab" data-tab="plugins">插件</button>
     </div>
-    <button id="logout-btn" class="btn btn-outline" title="Logout"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
+    <button id="header-menu-toggle" class="btn btn-outline" type="button" aria-label="主机与工具菜单" aria-expanded="false" aria-controls="header-menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   </div>
 
-  <div id="target-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid #30363d;background:#161b22;font-size:13px">
+  <div id="header-menu" hidden aria-label="主机与工具">
     <label for="host-select">主机</label>
-    <select id="host-select" style="max-width:55vw;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:6px"><option value="local">本机</option></select>
-    <span id="target-label" style="color:#8b949e;overflow-wrap:anywhere">尚未连接</span>
-    <button id="vault-open" class="btn btn-outline" style="display:none;margin-left:auto">Vault</button>
+    <select id="host-select"><option value="local">本机</option></select>
+    <p id="header-menu-context">当前主机：本机</p>
+    <button id="vault-open" class="menu-action" style="display:none" type="button">Vault</button>
+    <button id="connections-open" class="menu-action" type="button">连接日志</button>
+    <button id="logout-btn" class="menu-action" type="button">退出登录</button>
   </div>
   <!-- Activity tab (default) -->
   <div class="tab-content active" id="tab-activity">
@@ -471,9 +506,22 @@ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;height:10
 
   <div id="status">
     <span id="status-text">Disconnected</span>
+    <span id="target-label" title="尚未连接">尚未连接</span>
     <span id="mod-status"></span>
   </div>
 </div>
+
+<dialog id="connections-dialog" aria-labelledby="connections-title">
+  <div class="connections-header"><h2 id="connections-title">连接日志</h2><button id="connections-close" class="btn btn-outline" type="button">关闭</button></div>
+  <div class="connections-tools"><label for="connections-host">主机</label><select id="connections-host"><option value="">全部主机</option></select><button id="connections-refresh" class="btn btn-outline" type="button">刷新</button></div>
+  <div class="connections-body">
+  <p id="connections-summary" role="status">正在读取连接状态…</p>
+  <p class="connections-note">显示当前连接及本次服务运行期间最近 200 条事件，每 5 秒刷新。</p>
+  <div id="connections-message" role="status" aria-live="polite"></div>
+  <h3>当前连接</h3><div id="connections-active"></div>
+  <h3>最近事件</h3><div id="connections-events"></div>
+  </div>
+</dialog>
 
 <dialog id="vault-dialog" aria-labelledby="vault-title">
   <div style="display:flex;justify-content:space-between;gap:16px;align-items:center">
@@ -557,6 +605,30 @@ const sessionListRequests=new Map();
 const tmuxOptionsFetched=new Map();
 const inputEncoder=new TextEncoder();
 function hostName(id){return availableHosts.find(h=>h.id===id)?.name||id}
+function hostBadge(id='local',name=hostName(id),type=''){
+  const remote=type?type!=='local':id!=='local';
+  const label=remote?'远端 · '+name:'本机';
+  return `<span class="host-label${remote?' remote':''}" title="${esc(String(label))}"><span>${esc(String(label))}</span></span>`;
+}
+function closeHeaderMenu(restoreFocus=false){
+  $('header-menu').hidden=true;$('header-menu-toggle').setAttribute('aria-expanded','false');
+  if(restoreFocus)$('header-menu-toggle').focus();
+}
+function updateHostContext(){
+  $('header-menu-context').textContent='当前主机：'+hostName(selectedHost);
+  const label=currentSession?targetName():hostName(selectedHost)+' · 尚未连接';
+  $('target-label').textContent=label;$('target-label').title=label;
+  $('header-menu-toggle').title='主机与工具 · '+hostName(selectedHost);
+}
+$('header-menu-toggle').addEventListener('click',()=>{
+  const open=$('header-menu').hidden;$('header-menu').hidden=!open;
+  $('header-menu-toggle').setAttribute('aria-expanded',String(open));
+});
+document.addEventListener('click',event=>{if(!$('header-menu').contains(event.target)&&!$('header-menu-toggle').contains(event.target))closeHeaderMenu()});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!$('header-menu').hidden){closeHeaderMenu(true);event.preventDefault()}
+});
+document.addEventListener('focusin',event=>{if(!$('header-menu').contains(event.target)&&!$('header-menu-toggle').contains(event.target))closeHeaderMenu()});
 function targetName(t=currentSession){return t?`${hostName(t.host)} / ${t.name}`:'尚未连接'}
 function hostApi(host=selectedHost){return '/api/hosts/'+encodeURIComponent(host)}
 function releaseTarget(){
@@ -566,6 +638,7 @@ function releaseTarget(){
   if(typeof resetCopyMode==='function')resetCopyMode();
   if(term)term.clear();setWsStatus('disconnected');
   $('target-label').textContent='尚未连接';
+  updateHostContext();
   if(wsTimeoutTimer)clearTimeout(wsTimeoutTimer);
 }
 async function loadHosts(){
@@ -573,10 +646,11 @@ async function loadHosts(){
   const select=$('host-select');select.replaceChildren();
   availableHosts.forEach(h=>{const option=document.createElement('option');option.value=h.id;option.textContent=h.name+(h.type==='ssh'?' · SSH':'');select.appendChild(option)});
   if(!availableHosts.some(h=>h.id===selectedHost))selectedHost='local';
-  select.value=selectedHost;renderPlugins();loadSessionsList();
+  select.value=selectedHost;updateHostContext();renderPlugins();loadSessionsList();
+  document.dispatchEvent(new Event('webtmux-hosts-loaded'));
 }
 $('host-select').addEventListener('change',()=>{
-  releaseTarget();selectedHost=$('host-select').value;tmuxModeKeys='';hideKillModal();hideFmDeleteModal();renderPlugins();loadSessionsList();
+  releaseTarget();selectedHost=$('host-select').value;tmuxModeKeys='';hideKillModal();hideFmDeleteModal();updateHostContext();closeHeaderMenu();renderPlugins();loadSessionsList();
 });
 let wsTimeoutSec=0;  // 0=disabled (backend ping/pong handles half-open); set via /api/config
 let tmuxModeKeys=''; // 'vi'|'emacs'，来自 /api/config；决定 copy-mode 跳顶/底按键（g/G vs M-< / M->）
@@ -1017,14 +1091,13 @@ async function doLogin(){
 
 async function checkSession(){try{const r=await appFetch('/api/hosts');if(r.ok)showApp()}catch(e){}}
 
-function showLogin(){releaseTarget();document.dispatchEvent(new Event('webtmux-login-required'));appView.style.display='none';loginView.style.display='flex'}
+function showLogin(){releaseTarget();closeHeaderMenu();document.dispatchEvent(new Event('webtmux-login-required'));appView.style.display='none';loginView.style.display='flex'}
 
 function showApp(){
   loginView.style.display='none';appView.style.display='flex';
   $('toolbar').style.display='block';$('mod-row').style.display='block';
-  buildToolbar();buildModRow();initTerminal();loadHosts().catch(e=>{$('sessions-list').textContent=e.message});
+  buildToolbar();buildModRow();initTerminal();loadHosts().then(loadActivities).catch(e=>{$('sessions-list').textContent=e.message});
   updateFpButton();
-  loadActivities(); // Load activity feed on app start
   document.dispatchEvent(new Event('webtmux-authenticated'));
 }
 
@@ -1215,6 +1288,7 @@ async function loadActivities() {
       if (act.path) detailHtml += `<div class="activity-path">路径: ${esc(act.path)}</div>`;
       
       item.innerHTML = `
+        ${act.type==='session'?hostBadge(act.host_id||'local'):''}
         <span class="activity-icon ${act.type}">${icon}</span>
         <div class="activity-content">
           <div class="activity-title">${label}</div>
@@ -1231,7 +1305,7 @@ async function loadActivities() {
           document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
           document.querySelector('[data-tab="terminal"]').classList.add('active');
           $('tab-terminal').classList.add('active');
-          connectSession({host:act.host_id||'local',id:act.session,name:act.session});
+          connectSession({host:act.host_id||'local',id:act.host_id?act.session:undefined,name:act.session});
         } else if (act.type === 'file_upload' || act.type === 'mkdir') {
           // Switch to plugins and open file manager
           document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -1270,7 +1344,7 @@ async function loadSessionsList(){
       if(result.sessions.length===0){el.textContent='暂无会话，可在上方创建。';return}
       result.sessions.forEach(session=>{
         const card=document.createElement('div');card.className='session-card'+(session.attached>0?' attached':'');
-        card.innerHTML=`<div><div class="name">${esc(session.name)}</div><div class="info">${session.windows} windows · ${session.attached} attached</div></div><div class="actions"><button class="btn btn-blue btn-connect">Connect</button><button class="btn btn-red btn-kill">Kill</button></div>`;
+        card.innerHTML=`${hostBadge(host)}<div><div class="name">${esc(session.name)}</div><div class="info">${session.windows} windows · ${session.attached} attached</div></div><div class="actions"><button class="btn btn-blue btn-connect">连接</button><button class="btn btn-red btn-kill">删除</button></div>`;
         const target={host,id:session.id,name:session.name};
         card.querySelector('.btn-connect').addEventListener('click',()=>connectSession(target));
         card.querySelector('.btn-kill').addEventListener('click',()=>showKillModal(target));el.appendChild(card);
@@ -1716,6 +1790,7 @@ function connect(target,automatic=false){
   connect._rxBuf=[];connect._rxScheduled=false;connect._rxBytes=0;connect._rxGen=(connect._rxGen||0)+1;
   if(term)term.clear();fitAddon.fit();
   $('target-label').textContent=targetName(target);
+  updateHostContext();
   const proto=location.protocol==='https:'?'wss:':'ws:';
   const params=new URLSearchParams({host:target.host,session_id:target.id,cols:Math.max(2,term.cols),rows:Math.max(1,term.rows)});
   const socket=new WebSocket(`${proto}//${location.host}${appPath('/ws')}?${params}`,'webtmux.v2');
@@ -1834,6 +1909,7 @@ const resizeObs=new ResizeObserver(()=>{
 if($('terminal-container'))resizeObs.observe($('terminal-container'));
 
 $('logout-btn').addEventListener('click',async()=>{
+  closeHeaderMenu();document.dispatchEvent(new Event('webtmux-login-required'));
   releaseTarget();
   hideDisconnectOverlay();
   await appFetch('/api/logout',{method:'POST'});if(ws)ws.close();if(term)term.clear();
@@ -2025,5 +2101,6 @@ document.addEventListener('visibilitychange',()=>{
 });
 </script>
 <script src="vault.js"></script>
+<script src="connections.js"></script>
 </body>
 </html>

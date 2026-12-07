@@ -66,6 +66,29 @@ func TestV2LocalTerminalAndReplacement(t *testing.T) {
 			break
 		}
 	}
+	readConnections := func() struct {
+		Active []ConnectionEvent `json:"active"`
+		Events []ConnectionEvent `json:"events"`
+	} {
+		t.Helper()
+		res, err := client.Get(srv.URL + "/api/connections")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var result struct {
+			Active []ConnectionEvent `json:"active"`
+			Events []ConnectionEvent `json:"events"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	logs := readConnections()
+	if len(logs.Active) != 1 || logs.Active[0].Status != "connected" || logs.Active[0].HostID != "local" {
+		t.Fatalf("ready connection missing from logs: %+v", logs)
+	}
 	second, _, err := dialer.Dial(endpoint, http.Header{"Origin": []string{srv.URL}})
 	if err != nil {
 		t.Fatal(err)
@@ -111,5 +134,15 @@ func TestV2LocalTerminalAndReplacement(t *testing.T) {
 		if strings.Contains(text.String(), "relay_marker_123") {
 			break
 		}
+	}
+	logs = readConnections()
+	replaced := false
+	for _, event := range logs.Events {
+		if event.Code == "REPLACED" {
+			replaced = true
+		}
+	}
+	if !replaced || len(logs.Active) != 1 {
+		t.Fatalf("replacement logs wrong: %+v", logs)
 	}
 }

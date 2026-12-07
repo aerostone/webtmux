@@ -96,6 +96,7 @@ func (s *Server) handleHostOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		sessions, err := b.List(r.Context())
 		if err != nil {
+			s.recordConnectionFailure(hostID, "", "sessions", err)
 			relayError(w, err)
 			return
 		}
@@ -107,6 +108,7 @@ func (s *Server) handleHostOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		mode, err := b.Options(r.Context())
 		if err != nil {
+			s.recordConnectionFailure(hostID, "", "options", err)
 			relayError(w, err)
 			return
 		}
@@ -129,12 +131,18 @@ func (s *Server) handleHostOperation(w http.ResponseWriter, r *http.Request) {
 		if op == "sessions/create" {
 			session, err := b.Create(r.Context(), req.Name)
 			if err != nil {
+				s.recordConnectionFailure(hostID, "", "create", err)
 				relayError(w, err)
 				return
 			}
 			writeJSON(w, 201, session)
 		} else {
 			if err := b.Kill(r.Context(), req.SessionID); err != nil {
+				sessionID := req.SessionID
+				if !relay.ValidateSessionID(sessionID) {
+					sessionID = ""
+				}
+				s.recordConnectionFailure(hostID, sessionID, "kill", err)
 				relayError(w, err)
 				return
 			}

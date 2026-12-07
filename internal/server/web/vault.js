@@ -73,6 +73,7 @@
   }
 
   el('vault-open').addEventListener('click', async () => {
+    closeHeaderMenu();
     clearPasswords();
     el('vault-message').textContent = '';
     dialog.showModal();

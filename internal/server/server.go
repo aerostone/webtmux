@@ -52,6 +52,7 @@ type Server struct {
 	wsConns        map[sessionKey]*wsConnState // host + tmux ID → active WS state
 	wsConnMu       sync.Mutex
 	activities     *ActivityStore
+	connections    *ConnectionLog
 }
 
 type loginRequest struct {
@@ -125,6 +126,7 @@ func NewChecked(cfg *config.Config) (*http.Server, error) {
 		webAuthn:       wa,
 		wsConns:        make(map[sessionKey]*wsConnState),
 		activities:     actStore,
+		connections:    newConnectionLog(),
 		upgrade: websocket.Upgrader{
 			Subprotocols: []string{"webtmux.v2"},
 			CheckOrigin: func(r *http.Request) bool {
@@ -284,6 +286,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/files", s.handleFileManager)
 	s.mux.HandleFunc("/api/system", s.handleSystemInfo)
 	s.mux.HandleFunc("/api/activities", s.handleActivities)
+	s.mux.HandleFunc("/api/connections", s.handleConnections)
 	s.mux.HandleFunc("/ws", s.handleWebSocket)
 
 	webContent, _ := fs.Sub(webFS, "web")

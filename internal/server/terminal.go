@@ -25,6 +25,7 @@ type wsConnState struct {
 	terminalMu sync.Mutex
 	writeMu    sync.Mutex
 	closeOnce  sync.Once
+	tracking   *connectionTracker
 }
 
 func (st *wsConnState) writeMessage(kind int, data []byte) error {
@@ -42,6 +43,26 @@ func (st *wsConnState) event(v any) error {
 }
 func (st *wsConnState) close(code int, reason string) {
 	st.closeOnce.Do(func() {
+		status, eventCode, message := "disconnected", "CLOSED", "终端连接已关闭"
+		switch reason {
+		case "replaced by new connection":
+			eventCode, message = "REPLACED", "已被同一会话的新连接替换"
+		case "session ended":
+			eventCode, message = "SESSION_ENDED", "登录退出或服务关闭"
+		case "session expired", "session expired or cancelled":
+			eventCode, message = "AUTH_EXPIRED", "登录已过期或连接已取消"
+		case "client disconnected":
+			eventCode, message = "CLIENT_DISCONNECTED", "浏览器已断开连接"
+		case "slow client or network error":
+			status, eventCode, message = "failed", "WS_WRITE_FAILED", "客户端网络过慢或连接中断"
+		case "ping failed":
+			status, eventCode, message = "failed", "WS_TIMEOUT", "客户端心跳超时"
+		case "resize failed", "terminal input failed", "remote terminal stopped":
+			status, eventCode, message = "failed", "TERMINAL_STOPPED", "终端连接已中断"
+		case "invalid control message", "invalid terminal frame":
+			status, eventCode, message = "failed", "WS_PROTOCOL", "无效的终端请求"
+		}
+		st.tracking.finish(status, eventCode, message)
 		st.cancel()
 		st.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
 		st.conn.Close()
@@ -145,6 +166,9 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	old := s.wsConns[key]
+	if s.connections != nil {
+		state.tracking = s.connections.begin(s.connectionHost(host), id)
+	}
 	s.wsConns[key] = state
 	s.wsConnMu.Unlock()
 	defer func() {
@@ -174,6 +198,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	terminal, err := b.Attach(ctx, id, size)
 	if err != nil {
+		code, message := connectionError(err)
+		state.tracking.finish("failed", code, message)
 		if v2 {
 			e := &relay.Error{Code: "TMUX_ATTACH_FAILED", Message: "无法连接会话", Retryable: true}
 			var known *relay.Error
@@ -199,9 +225,6 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(2 * time.Second):
 		}
 	}()
-	if s.activities != nil {
-		s.activities.Log(ActivitySession, fmt.Sprintf("Connected to %s / %s", host, id), WithSession(id), WithHost(host), WithRemote(r.RemoteAddr))
-	}
 	logger.Infof("ws attached: host=%s session=%s", host, id)
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(60 * time.Second)) })
@@ -261,7 +284,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				state.close(1008, "invalid terminal frame")
 				return
 			}
-			if _, err := terminal.Write(data); err != nil {
+			n, err := terminal.Write(data)
+			if state.tracking != nil {
+				state.tracking.input.Add(int64(n))
+			}
+			if err != nil {
 				state.close(1011, "terminal input failed")
 				return
 			}
@@ -273,16 +300,23 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	for {
 		n, err := terminal.Read(buf)
 		if n > 0 {
-			if !ready && v2 {
-				if state.event(map[string]string{"type": "ready"}) != nil {
+			if !ready {
+				if v2 && state.event(map[string]string{"type": "ready"}) != nil {
 					return
 				}
 				ready = true
+				state.tracking.ready()
+				if s.activities != nil {
+					s.activities.Log(ActivitySession, fmt.Sprintf("Connected to %s / %s", host, id), WithSession(id), WithHost(host), WithRemote(r.RemoteAddr))
+				}
 			}
 			total += int64(n)
 			if state.writeMessage(websocket.BinaryMessage, buf[:n]) != nil {
 				state.close(1011, "slow client or network error")
 				return
+			}
+			if state.tracking != nil {
+				state.tracking.output.Add(int64(n))
 			}
 		}
 		if err != nil {
@@ -296,6 +330,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				if exitErr := remote.ExitError(); exitErr != nil {
+					code, message := connectionError(exitErr)
+					state.tracking.finish("failed", code, message)
 					if v2 {
 						state.event(map[string]any{"type": "error", "error": exitErr})
 					}
