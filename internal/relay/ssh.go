@@ -184,6 +184,10 @@ func (b *sshBackend) Options(ctx context.Context) (string, error) {
 		return "", err
 	}
 	v := strings.TrimSpace(string(out))
+	if v == "" {
+		// 旧版 tmux(如 1.8)对从未显式设置的选项不输出内容(mode-keys 默认 vi)。
+		return "vi", nil
+	}
 	if v != "vi" && v != "emacs" {
 		return "", failure("TMUX_PROTOCOL", "远端 mode-keys 无效", false)
 	}

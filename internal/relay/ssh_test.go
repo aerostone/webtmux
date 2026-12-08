@@ -173,6 +173,28 @@ func TestSSHVerifiedList(t *testing.T) {
 		t.Fatalf("sessions=%+v err=%v", sessions, err)
 	}
 }
+func TestSSHOptionsLegacyTmuxEmptyOutputFallsBackToVi(t *testing.T) {
+	// 旧版 tmux（如 1.8）对从未显式设置的 mode-keys 输出空串且退出码 0。
+	r, _, _ := newSSHFixture(t, "")
+	b, ok := r.Backend("remote")
+	if !ok {
+		t.Fatal("remote missing")
+	}
+	mode, err := b.Options(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != "vi" {
+		t.Fatalf("mode=%q, want vi (tmux 默认值)", mode)
+	}
+}
+func TestSSHOptionsRejectsUnknownModeKeys(t *testing.T) {
+	r, _, _ := newSSHFixture(t, "nannkak\n")
+	b, _ := r.Backend("remote")
+	if _, err := b.Options(context.Background()); err == nil {
+		t.Fatal("expected TMUX_PROTOCOL error for unknown mode-keys")
+	}
+}
 func TestSSHChangedKeyIsRejected(t *testing.T) {
 	_, cfg, _ := newSSHFixture(t, "")
 	_, private, _ := ed25519.GenerateKey(rand.Reader)
