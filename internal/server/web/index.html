@@ -196,8 +196,11 @@ button:focus-visible,select:focus-visible{outline:2px solid #58a6ff;outline-offs
 /* WS status indicator (on the h1 logo) */
 #ws-dot{cursor:pointer;transition:color .2s,text-shadow .2s}
 #ws-dot.connected{color:#3fb950}
+#ws-dot.pending{color:#d29922}
 #ws-dot.connecting{color:#d29922;animation:ws-blink .8s infinite}
 #ws-dot.disconnected{color:#f85149}
+#ws-dot:focus-visible{outline:2px solid #58a6ff;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){#ws-dot.connecting{animation:none}}
 #ws-dot:hover{text-decoration:underline}
 @keyframes ws-blink{0%,100%{opacity:1}50%{opacity:0.4}}
 
@@ -337,7 +340,7 @@ button:focus-visible,select:focus-visible{outline:2px solid #58a6ff;outline-offs
 
 <div id="app-view">
   <div id="header">
-    <h1 id="ws-dot" class="disconnected" title="点击重新连接">webtmux</h1>
+    <h1 id="ws-dot" class="disconnected" role="button" tabindex="0" aria-label="已断开，点击重新连接" title="点击重新连接">webtmux</h1>
     <div id="tabs">
       <button type="button" class="tab active" data-tab="activity">记录</button>
       <button type="button" class="tab" data-tab="terminal">终端</button>
@@ -513,10 +516,10 @@ button:focus-visible,select:focus-visible{outline:2px solid #58a6ff;outline-offs
 
 <dialog id="connections-dialog" aria-labelledby="connections-title">
   <div class="connections-header"><h2 id="connections-title">连接日志</h2><button id="connections-close" class="btn btn-outline" type="button">关闭</button></div>
-  <div class="connections-tools"><label for="connections-host">主机</label><select id="connections-host"><option value="">全部主机</option></select><button id="connections-refresh" class="btn btn-outline" type="button">刷新</button></div>
+  <div class="connections-tools"><label for="connections-host">主机</label><select id="connections-host"><option value="">全部主机</option></select><button id="connections-refresh" class="btn btn-outline" type="button">刷新</button><button id="connections-export" class="btn btn-outline" type="button">导出诊断</button></div>
   <div class="connections-body">
   <p id="connections-summary" role="status">正在读取连接状态…</p>
-  <p class="connections-note">显示当前连接及本次服务运行期间最近 200 条事件，每 5 秒刷新。</p>
+  <p class="connections-note">显示本次服务最近 200 条事件，每 5 秒刷新。导出诊断包含本页最近 120 条连接事件，不含终端内容。</p>
   <div id="connections-message" role="status" aria-live="polite"></div>
   <h3>当前连接</h3><div id="connections-active"></div>
   <h3>最近事件</h3><div id="connections-events"></div>
@@ -593,6 +596,7 @@ const loginView=$('login-view'), appView=$('app-view');
 const status=$('status-text'), modStatus=$('mod-status');
 const wsDot=$('ws-dot');
 wsDot.addEventListener('click',()=>{if(currentSession)connect(currentSession)});
+wsDot.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();wsDot.click()}});
 const disconnectOverlay=$('disconnect-overlay'), disconnectReason=$('disconnect-reason');
 let ws=null, term=null, fitAddon=null;
 let activeModifiers=new Set();
@@ -633,7 +637,7 @@ function targetName(t=currentSession){return t?`${hostName(t.host)} / ${t.name}`
 function hostApi(host=selectedHost){return '/api/hosts/'+encodeURIComponent(host)}
 function releaseTarget(){
   resetReconnectState();currentSession=null;
-  if(ws){const old=ws;ws=null;old.onclose=null;old.close()}
+  if(ws){const old=ws;ws=null;clearSocketTimers(old);old.onclose=null;old.close(1000,'release')}
   connect._rxGen=(connect._rxGen||0)+1;
   if(typeof resetCopyMode==='function')resetCopyMode();
   if(term)term.clear();setWsStatus('disconnected');
@@ -665,23 +669,41 @@ appFetch('/api/config').then(r=>r.ok?r.json():{}).then(c=>{
 let wsTimeoutTimer=null;
 
 // ── WS lifecycle logging (for observability) ──
-// 事件环缓冲区，保留最近 20 条连接事件，同时输出到 console
+// Only connection metadata; never include terminal bytes, URLs or credentials.
 const wsEvents=[];
-const WS_EVENT_MAX=20;
+const WS_EVENT_MAX=120;
 function wsLog(type,detail){
-  const ev={t:new Date(),type,detail:detail||''};
+  const ev={t:new Date(),type,connection_id:ws?._connectionId||null,visibility:document.visibilityState,online:navigator.onLine,detail:detail||''};
   wsEvents.push(ev);
   if(wsEvents.length>WS_EVENT_MAX)wsEvents.shift();
   const ts=ev.t.toTimeString().slice(0,8);
   console.info(`[ws] ${ts} ${type} ${detail||''}`);
 }
 // ── WS status indicator (on the logo) ──
-// connected=绿, connecting=黄闪, disconnected=红
-function setWsStatus(state){
+// Green: recent communication confirmed; yellow: pending/checking/recovering;
+// red: unavailable. Pair color with a title/accessible label and status text.
+function setWsStatus(state,description){
   wsDot.className=state;
-  if(state==='connecting')wsDot.title='重连中...';
-  else if(state==='connected')wsDot.title='已连接';
-  else wsDot.title='已断开 (点击重连)';
+  const labels={connecting:'正在连接或恢复',pending:'等待输入确认',connected:'已连接，最近通信正常',disconnected:'已断开，点击重新连接'};
+  wsDot.title=description||labels[state];
+  wsDot.setAttribute('aria-label',wsDot.title);
+}
+
+function refreshConnectionStatus(){
+  const socket=ws;
+  if(navigator.onLine===false&&currentSession){
+    setWsStatus('disconnected','网络离线，输入暂停');status.textContent='网络离线，输入暂停';return;
+  }
+  if(!socket)return;
+  if(socket.readyState!==WebSocket.OPEN||!socket._readyConfirmed){
+    setWsStatus('connecting');
+  }else if(socket._inputWarning){
+    setWsStatus('pending','输入已发送，等待确认；点击可重新连接');status.textContent='输入已发送，等待确认…';
+  }else if(socket._checking||socket._probeWarning){
+    setWsStatus('connecting','正在确认连接；点击可重新连接');status.textContent='正在确认连接…';
+  }else{
+    setWsStatus('connected');status.textContent='已连接 '+targetName();
+  }
 }
 
 // ── Auto-reconnect with exponential backoff ──
@@ -691,13 +713,21 @@ const RX_COALESCE_MS=50;
 let autoReconnectTimer=null;
 let reconnectAttempts=0;
 let reconnectBlocked=false;
-const MAX_RECONNECT_DELAY=30000;  // 最大 30s
-const MAX_RECONNECT_ATTEMPTS=8;   // 超过此次数后弹 overlay 让用户手动介入
+const MAX_RECONNECT_DELAY=60000;
+const MAX_RECONNECT_ATTEMPTS=20;
+const RECONNECT_STABLE_MS=30000;
+const BACKGROUND_GRACE_MS=60000;
+const CONNECT_TIMEOUT_MS=45000;
+const PROBE_TIMEOUT_MS=10000;
+const INPUT_WARNING_MS=1000;
+const INPUT_PROBE_MS=100;
 function scheduleAutoReconnect(){
-  // 只在有 session 时自动重连
   if(!currentSession||reconnectBlocked||appView.style.display!=='flex')return;
-  // 已有 pending 重连则跳过
-  if(autoReconnectTimer)return;
+  // Background/offline retries waste connections and can evict a healthy tab.
+  if(document.hidden||navigator.onLine===false){
+    wsLog('reconnect-paused',document.hidden?'hidden':'offline');return;
+  }
+  if(autoReconnectTimer||ws?.readyState===WebSocket.OPEN||ws?.readyState===WebSocket.CONNECTING)return;
   // 超过最大重连次数: 停止自动重连, 弹 overlay 让用户手动介入
   if(reconnectAttempts>=MAX_RECONNECT_ATTEMPTS){
     wsLog('reconnect-giveup',`attempts=${reconnectAttempts}`);
@@ -706,15 +736,18 @@ function scheduleAutoReconnect(){
     showDisconnectOverlay('多次重连失败，请手动重试',1006);
     return;
   }
-  // 指数退避: 1s, 2s, 4s, 8s, 16s, 30s, 30s...
-  const delay=Math.min(1000*Math.pow(2,reconnectAttempts),MAX_RECONNECT_DELAY)*(0.8+Math.random()*0.4);
+  // Recover brief drops quickly, then back off flapping connections.
+  const base=reconnectAttempts===0?250:Math.min(1000*Math.pow(2,reconnectAttempts-1),MAX_RECONNECT_DELAY);
+  const delay=Math.min(MAX_RECONNECT_DELAY,Math.round(base*(0.8+Math.random()*0.4)));
   wsLog('reconnect-scheduled',`attempt=${reconnectAttempts+1} delay=${delay}ms`);
-  reconnectAttempts++;
   setWsStatus('connecting');
-  status.textContent=`重连中... (${reconnectAttempts})`;
+  status.textContent=`重连中... (${reconnectAttempts+1})`;
+  const target=currentSession;
   autoReconnectTimer=setTimeout(()=>{
     autoReconnectTimer=null;
-    connect(currentSession,true);
+    if(currentSession!==target||document.hidden||navigator.onLine===false||reconnectBlocked||ws)return;
+    reconnectAttempts++;
+    connect(target,true);
   },delay);
 }
 function resetReconnectState(){
@@ -722,11 +755,74 @@ function resetReconnectState(){
   reconnectAttempts=0;
 }
 
+function clearSocketTimers(socket){
+  for(const key of ['_connectTimer','_stableTimer','_probeTimer','_probeWarnTimer','_inputWarnTimer','_inputProbeTimer']){
+    clearTimeout(socket[key]);socket[key]=null;
+  }
+}
+
+function failSocket(socket,reason){
+  if(ws!==socket)return;
+  socket._closeIntent=reason;
+  wsLog(reason);
+  try{socket.close(4000,reason)}catch(e){}
+  // A half-open TCP connection can delay the native close event for 30s.
+  return socket.onclose?.({code:4000,reason,wasClean:false});
+}
+
+function probeSocket(checking=false){
+  const socket=ws;
+  if(document.hidden||navigator.onLine===false||!socket?._readyConfirmed||socket.readyState!==WebSocket.OPEN)return;
+  if(checking){socket._checking=true;refreshConnectionStatus()}
+  if(socket._probeTimer)return;
+  socket._probeId=(socket._probeId||0)+1;
+  socket._probeAt=Date.now();
+  // A matching pong follows all earlier binary input writes on the server.
+  // Snapshot the watermark: a pong cannot confirm input sent after this ping.
+  socket._probeInputBytes=socket._inputSent||0;
+  socket._probeWarnTimer=setTimeout(()=>{
+    if(ws!==socket)return;
+    socket._probeWarning=true;refreshConnectionStatus();
+    wsLog('probe-slow',`elapsed_ms=${Date.now()-socket._probeAt}`);
+  },INPUT_WARNING_MS);
+  socket._probeTimer=setTimeout(()=>failSocket(socket,'probe timeout'),PROBE_TIMEOUT_MS);
+  try{socket.send(JSON.stringify({type:'ping',id:socket._probeId}))}catch(e){failSocket(socket,'probe timeout')}
+}
+
+function scheduleInputProbe(socket){
+  if(socket._inputProbeTimer)return;
+  socket._inputProbeTimer=setTimeout(()=>{
+    socket._inputProbeTimer=null;
+    if(ws===socket&&(socket._inputSent||0)>(socket._inputConfirmed||0))probeSocket();
+  },INPUT_PROBE_MS);
+}
+
+function confirmSocketProbe(socket,id){
+  if(!socket._probeTimer||id!==socket._probeId)return;
+  clearTimeout(socket._probeTimer);clearTimeout(socket._probeWarnTimer);
+  socket._probeTimer=null;socket._probeWarnTimer=null;
+  socket._checking=false;socket._probeWarning=false;
+  socket._inputConfirmed=socket._probeInputBytes;
+  socket._lastProbeRTT=Date.now()-socket._probeAt;
+  const pending=(socket._inputSent||0)-(socket._inputConfirmed||0);
+  // Typing can probe frequently: retain slow/recovery evidence without
+  // displacing all lifecycle events from the diagnostic ring.
+  if(!socket._lastProbeLogAt||Date.now()-socket._lastProbeLogAt>=30000||socket._inputWarning||socket._lastProbeRTT>=INPUT_WARNING_MS){
+    wsLog('probe-ok',`rtt_ms=${socket._lastProbeRTT} confirmed_bytes=${socket._inputConfirmed} pending_bytes=${pending}`);socket._lastProbeLogAt=Date.now();
+  }
+  if(!pending){
+    if(socket._inputWarning)wsLog('input-confirmed',`wait_ms=${Date.now()-socket._inputPendingAt} confirmed_bytes=${socket._inputConfirmed}`);
+    clearTimeout(socket._inputWarnTimer);socket._inputWarnTimer=null;socket._inputWarning=false;
+  }else scheduleInputProbe(socket);
+  refreshConnectionStatus();
+}
+
 // ─── Plugin Registry ───
 const plugins=[];
 function registerPlugin(p){ plugins.push(p); p.init?.({send,sendKey,api}); }
-function api(method,path,body){
+function api(method,path,body,signal){
   const opts={method,headers:{'Content-Type':'application/json'}};
+  if(signal)opts.signal=signal;
   if(body) opts.body=JSON.stringify(body);
   return appFetch(path,opts).then(r=>{
     if(r.status===401){showLogin();const error=new Error('登录已过期，请重新登录');error.status=401;error.retryable=false;return Promise.reject(error);}
@@ -741,13 +837,32 @@ const SEQ={Esc:E,Tab:'\t',Enter:'\r',Bksp:'\x7f',Up:E+'[A',Down:E+'[B',Right:E+'
 
 function send(d){
   const socket=ws;
-  if(!socket||socket.readyState!==WebSocket.OPEN||!socket._readyConfirmed||!currentSession||currentSession.host!==selectedHost)return false;
   const bytes=typeof d==='string'?inputEncoder.encode(d):d;
-  for(let i=0;i<bytes.length;i+=32768)socket.send(bytes.subarray(i,i+32768));
+  if(!bytes.length)return true;
+  if(!socket||socket.readyState!==WebSocket.OPEN||!socket._readyConfirmed||!currentSession||currentSession.host!==selectedHost||navigator.onLine===false){
+    if(!send._lastBlockedAt||Date.now()-send._lastBlockedAt>=3000){
+      wsLog('input-blocked',`bytes=${bytes.length} state=${socket?.readyState??-1} ready=${!!socket?._readyConfirmed}`);send._lastBlockedAt=Date.now();
+    }
+    refreshConnectionStatus();
+    if(navigator.onLine!==false)status.textContent='连接尚未就绪，本次输入未发送';
+    return false;
+  }
+  try{
+    for(let i=0;i<bytes.length;i+=32768){socket.send(bytes.subarray(i,i+32768));socket._inputSent=(socket._inputSent||0)+Math.min(32768,bytes.length-i)}
+  }catch(e){failSocket(socket,'input send failed');return false}
+  if(!socket._inputWarnTimer&&!socket._inputWarning){
+    socket._inputPendingAt=Date.now();
+    socket._inputWarnTimer=setTimeout(()=>{
+      socket._inputWarnTimer=null;
+      if(ws!==socket||(socket._inputSent||0)<=(socket._inputConfirmed||0))return;
+      socket._inputWarning=true;refreshConnectionStatus();
+      wsLog('input-wait',`wait_ms=${Date.now()-socket._inputPendingAt} pending_bytes=${socket._inputSent-(socket._inputConfirmed||0)} buffered_bytes=${socket.bufferedAmount}`);
+    },INPUT_WARNING_MS);
+  }
+  scheduleInputProbe(socket);
   return true;
 }
 function sendKey(k){
-  if(!ws||ws.readyState!==WebSocket.OPEN)return;
   let d='';
   if(SEQ[k]){
     if(activeModifiers.has('Ctrl')&&['Up','Down','Right','Left'].includes(k)){
@@ -1184,17 +1299,12 @@ function initTerminal(){
 
 // ─── Disconnect overlay ───
 let wsCloseReason='';
-function showDisconnectOverlay(reason,code){
+function showDisconnectOverlay(reason,code,action='reconnect'){
   wsCloseReason=reason||'';
   disconnectReason.textContent=reason||'';
-  // timeout/network → reconnect WS; server-kick/other → refresh page
-  if(code===4000||code===1006||code===1001){
-    disconnectOverlay.querySelector('.overlay-btn').textContent='重新连接';
-    disconnectOverlay.querySelector('.overlay-btn').dataset.action='reconnect';
-  }else{
-    disconnectOverlay.querySelector('.overlay-btn').textContent='刷新页面';
-    disconnectOverlay.querySelector('.overlay-btn').dataset.action='refresh';
-  }
+  const btn=disconnectOverlay.querySelector('.overlay-btn');
+  btn.textContent=action==='login'?'重新登录':action==='sessions'?'返回会话列表':'重新连接';
+  btn.dataset.action=action;
   disconnectOverlay.classList.add('show');
 }
 function hideDisconnectOverlay(){disconnectOverlay.classList.remove('show')}
@@ -1202,15 +1312,12 @@ function hideDisconnectOverlay(){disconnectOverlay.classList.remove('show')}
 $('reconnect-btn').addEventListener('click',()=>{
   const action=disconnectOverlay.querySelector('.overlay-btn').dataset.action;
   hideDisconnectOverlay();
-  if(action==='refresh'){
-    location.reload();
-    return;
-  }
-  // reconnect: just re-create WS, keep terminal
+  if(action==='login'){showLogin();return}
+  if(action==='sessions'){releaseTarget();document.querySelector('.tab[data-tab="sessions"]').click();loadSessionsList();return}
   if(currentSession&&fitAddon){
     connect(currentSession);
   }else{
-    location.reload();
+    document.querySelector('.tab[data-tab="sessions"]').click();loadSessionsList();
   }
 });
 
@@ -1779,30 +1886,48 @@ function initPluginHandlers(){
 initPluginHandlers();
 
 // ─── Connection ───
+function flushTerminalOutput(){
+  const chunks=connect._rxBuf||[];
+  connect._rxBuf=[];connect._rxBytes=0;
+  if(!chunks.length)return;
+  let total=0;for(const chunk of chunks)total+=chunk.length;
+  const merged=new Uint8Array(total);
+  let off=0;for(const chunk of chunks){merged.set(chunk,off);off+=chunk.length}
+  term.write(merged);
+}
+
 function connect(target,automatic=false){
   if(!target||target.host!==selectedHost)return;
+  if(automatic&&(document.hidden||navigator.onLine===false||ws))return;
+  const sameTarget=currentSession?.host===target.host&&currentSession?.id===target.id;
   hideDisconnectOverlay();if(!automatic){reconnectBlocked=false;resetReconnectState()}
-  if(ws){ws.onclose=null;ws.close()}
+  if(ws){clearSocketTimers(ws);ws.onclose=null;ws.close(1000,'reconnect')}
+  if(sameTarget)flushTerminalOutput();
   resetCopyMode();
   currentSession=target;ptySizeSent=false;
   term.options.disableStdin=true;
   status.textContent='等待 '+targetName(target)+' 就绪…';
   connect._rxBuf=[];connect._rxScheduled=false;connect._rxBytes=0;connect._rxGen=(connect._rxGen||0)+1;
-  if(term)term.clear();fitAddon.fit();
+  if(term&&!sameTarget)term.clear();fitAddon.fit();
   $('target-label').textContent=targetName(target);
   updateHostContext();
   const proto=location.protocol==='https:'?'wss:':'ws:';
   const params=new URLSearchParams({host:target.host,session_id:target.id,cols:Math.max(2,term.cols),rows:Math.max(1,term.rows)});
   const socket=new WebSocket(`${proto}//${location.host}${appPath('/ws')}?${params}`,'webtmux.v2');
   ws=socket;socket.binaryType='arraybuffer';socket._retryable=true;setWsStatus('connecting');
+  socket._startedAt=Date.now();
+  socket._connectTimer=setTimeout(()=>failSocket(socket,'connect timeout'),CONNECT_TIMEOUT_MS);
+  wsLog('connect',`automatic=${automatic} attempt=${reconnectAttempts} preserve_screen=${sameTarget}`);
   socket.onopen=()=>{if(ws!==socket)return;status.textContent='正在连接 '+targetName(target);resetWsTimeout()};
   socket.onerror=()=>{if(ws===socket)wsLog('error','WebSocket connection failed')};
   socket.onmessage=e=>{
     if(ws!==socket)return;
     if(typeof e.data==='string'){
       try{const event=JSON.parse(e.data);
+        if(typeof event.connection_id==='string'&&/^\d{1,20}$/.test(event.connection_id))socket._connectionId=event.connection_id;
         if(event.type==='ready')markTerminalReady(socket,target);
-        if(event.type==='error'){socket._retryable=!!event.error.retryable;reconnectBlocked=!socket._retryable;socket._failure=event.error.message;status.textContent=event.error.message}
+        if(event.type==='pong')confirmSocketProbe(socket,event.id);
+        if(event.type==='error'){socket._retryable=!!event.error.retryable;reconnectBlocked=!socket._retryable;socket._failure=event.error.message;socket._failureCode=event.error.code;status.textContent=event.error.message}
       }catch(err){socket._retryable=false;socket.close(1008,'invalid control event')}
       return;
     }
@@ -1816,23 +1941,14 @@ function connect(target,automatic=false){
     if(!connect._rxBuf){connect._rxBuf=[];connect._rxScheduled=false;connect._rxBytes=0;}
     connect._rxBuf.push(buf);
     connect._rxBytes+=(buf?.length||e.data?.length||0);
-    if(connect._rxBytes>1048576){connect._rxBuf=[];connect._rxBytes=0;socket.close(4000,'render backlog');return}
+    if(connect._rxBytes>1048576){wsLog('render-backlog',`bytes=${connect._rxBytes}`);connect._rxBuf=[];connect._rxBytes=0;failSocket(socket,'render backlog');return}
     if(!connect._rxScheduled){
       connect._rxScheduled=true;
       const gen=connect._rxGen||0;
       setTimeout(()=>{
         if(connect._rxGen!==gen)return;
         connect._rxScheduled=false;
-        const chunks=connect._rxBuf;
-        connect._rxBuf=[];
-        connect._rxBytes=0;
-        if(!chunks.length)return;
-        // 拼接同一窗口内所有 chunk 成单次写入
-        let total=0; for(const c of chunks) total+=(c?.length||0);
-        const merged=new Uint8Array(total);
-        let off=0;
-        for(const c of chunks){ if(c&&c.length){ merged.set(c,off); off+=c.length; } }
-        term.write(merged);
+        flushTerminalOutput();
       },RX_COALESCE_MS);
     }
     resetWsTimeout();
@@ -1840,18 +1956,28 @@ function connect(target,automatic=false){
   socket.onclose=async e=>{
     if(ws!==socket)return;
     const selfClosed=socket._selfClosed||false;
+    const knownReasons=['hidden','timeout','render backlog','probe timeout','connect timeout','input send failed','browser hidden','client idle timeout','client render backlog','client probe timeout','client disconnected','network lost','pong timeout','ping failed','slow client or network error','replaced by new connection','session expired','session expired or cancelled','terminal closed','remote terminal stopped'];
+    const reason=socket._closeIntent||e.reason;
+    wsLog('close',`code=${e.code} clean=${!!e.wasClean} reason=${knownReasons.includes(reason)?reason:'other'} duration_ms=${Date.now()-socket._startedAt} ready=${!!socket._readyConfirmed} attempt=${reconnectAttempts} unconfirmed_bytes=${(socket._inputSent||0)-(socket._inputConfirmed||0)}`);
+    clearSocketTimers(socket);flushTerminalOutput();
     ws=null;term.options.disableStdin=true;setWsStatus('disconnected');resetCopyMode();if(wsTimeoutTimer)clearTimeout(wsTimeoutTimer);
     status.textContent=socket._failure||'连接已断开';
     if(!currentSession)return;
     if(selfClosed)return;
-    if(e.code===1000||e.code===1008||!socket._retryable){reconnectBlocked=true;showDisconnectOverlay(socket._failure||e.reason||'会话已断开',e.code);return}
+    if(e.code===1000||e.code===1008||!socket._retryable){reconnectBlocked=true;showDisconnectOverlay(socket._failure||e.reason||'会话已断开',e.code,e.reason?.startsWith('session expired')?'login':socket._failureCode==='SESSION_NOT_FOUND'?'sessions':'reconnect');return}
+    // A ready connection had valid auth and target: recover a brief drop
+    // without waiting for an extra SSH list-sessions round trip.
+    if(socket._readyConfirmed||document.hidden||navigator.onLine===false){scheduleAutoReconnect();return}
     // Browser WS errors hide HTTP response bodies. A REST check reports key,
     // login and missing-session failures before we decide to retry.
+    const controller=new AbortController();
+    const checkTimer=setTimeout(()=>controller.abort(),8000);
     try{
-      const result=await api('GET',hostApi(target.host)+'/sessions');
+      const result=await api('GET',hostApi(target.host)+'/sessions',undefined,controller.signal);
       if(currentSession!==target||ws)return;
-      if(!result.sessions.some(s=>s.id===target.id)){reconnectBlocked=true;showDisconnectOverlay('会话已不存在，请刷新列表',1008);return}
-    }catch(err){if(currentSession!==target||ws)return;if(err.retryable===false||err.status===401||err.status===404){reconnectBlocked=true;status.textContent=err.message;showDisconnectOverlay(err.message,1008);return}}
+      if(!result.sessions.some(s=>s.id===target.id)){reconnectBlocked=true;showDisconnectOverlay('会话已不存在',1008,'sessions');return}
+    }catch(err){if(currentSession!==target||ws)return;if(err.retryable===false||err.status===401||err.status===404){reconnectBlocked=true;status.textContent=err.message;showDisconnectOverlay(err.message,1008,err.status===401?'login':'sessions');return}}
+    finally{clearTimeout(checkTimer)}
     if(currentSession===target&&!ws)scheduleAutoReconnect();
   };
   if(!term._onDataSet){term.onData(d=>{if(send(d))resetWsTimeout()});term._onDataSet=true}
@@ -1860,8 +1986,11 @@ function connect(target,automatic=false){
 function markTerminalReady(socket,target){
   if(socket._readyConfirmed)return;
   socket._readyConfirmed=true;
+  clearTimeout(socket._connectTimer);socket._connectTimer=null;
   term.options.disableStdin=false;
-  resetReconnectState();setWsStatus('connected');status.textContent='已连接 '+targetName(target);sendResize();
+  wsLog('ready',`ready_ms=${Date.now()-socket._startedAt} attempt=${reconnectAttempts}`);
+  socket._stableTimer=setTimeout(()=>{if(ws!==socket)return;resetReconnectState();wsLog('stable')},RECONNECT_STABLE_MS);
+  refreshConnectionStatus();sendResize();
 }
 
 function sendResize(){
@@ -2071,34 +2200,42 @@ setInterval(()=>{
   if(appView.style.display==='flex'&&!document.hidden&&sessionsTab?.classList.contains('active')&&!sessionListRequests.has(selectedHost))loadSessionsList();
 },10000);
 
-// 页面可见性变化处理（手机切后台再切回、切换 tab 等场景）
-// [refresh-fix] 隐藏超过 5s 主动断开 WS：后台时浏览器会节流定时器，
-// 服务端持续泵入的数据在 WS/TCP 层积压；网络恢复后积压“冲进来”，
-// 终端会快进式补刷一大段（场景1）。主动断开后服务端立即停止泵数据，
-// 回到前台自动重连，新 attach 由 tmux 重发整屏 = 一帧干净画面。
+// Keep brief app switches connected. Long background periods still release
+// the attach to bound backlog; retries resume only when visible and online.
 let hiddenCloseTimer=null;
 document.addEventListener('visibilitychange',()=>{
+  wsLog('visibility');
   if(document.visibilityState==='hidden'){
+    if(autoReconnectTimer){clearTimeout(autoReconnectTimer);autoReconnectTimer=null}
+    if(ws){clearTimeout(ws._probeTimer);clearTimeout(ws._probeWarnTimer);ws._probeTimer=null;ws._probeWarnTimer=null;ws._checking=false;ws._probeWarning=false}
     if(!hiddenCloseTimer){
       hiddenCloseTimer=setTimeout(()=>{
         hiddenCloseTimer=null;
-        if(ws&&ws.readyState===WebSocket.OPEN){
-          wsLog('hidden-close','hidden >5s, closing ws to avoid backlog');
+        if(document.hidden&&ws){
+          wsLog('hidden-close',`grace_ms=${BACKGROUND_GRACE_MS}`);
           ws._selfClosed=true;
-          try{ws.close(1000,'hidden')}catch(e){}
+          const socket=ws;
+          try{socket.close(1000,'hidden')}catch(e){}
+          socket.onclose?.({code:1000,reason:'hidden',wasClean:true});
         }
-      },5000);
+      },BACKGROUND_GRACE_MS);
     }
     return;
   }
   if(document.visibilityState==='visible'){
     if(hiddenCloseTimer){clearTimeout(hiddenCloseTimer);hiddenCloseTimer=null;}
-    if(currentSession&&ws?.readyState!==WebSocket.OPEN){
-      wsLog('visibilitychange','page visible, ws not open, triggering reconnect');
-      scheduleAutoReconnect();
-    }
+    if(ws?.readyState===WebSocket.OPEN)probeSocket(true);
+    else if(currentSession)scheduleAutoReconnect();
   }
 });
+window.addEventListener('offline',()=>{
+  wsLog('offline');
+  if(autoReconnectTimer){clearTimeout(autoReconnectTimer);autoReconnectTimer=null}
+  if(ws){clearTimeout(ws._probeTimer);clearTimeout(ws._probeWarnTimer);ws._probeTimer=null;ws._probeWarnTimer=null}
+  refreshConnectionStatus();
+});
+window.addEventListener('online',()=>{wsLog('online');if(ws?.readyState===WebSocket.OPEN)probeSocket(true);else scheduleAutoReconnect()});
+setInterval(probeSocket,30000);
 </script>
 <script src="vault.js"></script>
 <script src="connections.js"></script>

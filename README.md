@@ -94,6 +94,9 @@ mise install
 # 运行测试
 mise run test
 
+# 前端重连与输入状态回归（Node.js 18+）
+node --test scripts/tests/reconnect.test.cjs
+
 # 代码检查
 mise run lint
 ```

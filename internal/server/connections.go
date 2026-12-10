@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aerostone/webtmux/internal/logger"
 	"github.com/aerostone/webtmux/internal/relay"
 )
 
@@ -29,6 +30,8 @@ type ConnectionEvent struct {
 	Timestamp   time.Time `json:"timestamp"`
 	StartedAt   time.Time `json:"started_at"`
 	DurationMS  int64     `json:"duration_ms"`
+	ReadyMS     int64     `json:"ready_ms,omitempty"`
+	CloseCode   int       `json:"close_code,omitempty"`
 	InputBytes  int64     `json:"input_bytes"`
 	OutputBytes int64     `json:"output_bytes"`
 	Count       int       `json:"count"`
@@ -78,14 +81,18 @@ func (t *connectionTracker) ready() {
 	}
 	l := t.log
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.active[t.event.ID] != t {
+		l.mu.Unlock()
 		return
 	}
 	t.event.Status = "connected"
 	t.event.Message = "终端已就绪"
 	t.event.Timestamp = time.Now()
+	t.event.ReadyMS = t.event.Timestamp.Sub(t.event.StartedAt).Milliseconds()
 	l.append(t.snapshot(t.event.Timestamp))
+	event := t.event
+	l.mu.Unlock()
+	logger.Infof("ws ready: connection_id=%s host=%q session=%q ready_ms=%d", event.ID, event.HostID, event.SessionID, event.ReadyMS)
 }
 
 func (t *connectionTracker) snapshot(now time.Time) ConnectionEvent {
@@ -97,21 +104,32 @@ func (t *connectionTracker) snapshot(now time.Time) ConnectionEvent {
 }
 
 func (t *connectionTracker) finish(status, code, message string) {
+	t.finishClose(status, code, message, 0)
+}
+
+func (t *connectionTracker) finishClose(status, code, message string, closeCode int) {
 	if t == nil {
 		return
 	}
 	l := t.log
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.active[t.event.ID] != t {
+		l.mu.Unlock()
 		return
 	}
 	delete(l.active, t.event.ID)
 	t.event.Status = status
 	t.event.Code = code
 	t.event.Message = message
+	t.event.CloseCode = closeCode
 	t.event.Timestamp = time.Now()
-	l.append(t.snapshot(t.event.Timestamp))
+	event := t.snapshot(t.event.Timestamp)
+	l.append(event)
+	l.mu.Unlock()
+	if event.Operation == "terminal" {
+		logger.Infof("ws closed: connection_id=%s host=%q session=%q status=%s reason=%s close_code=%d duration_ms=%d ready_ms=%d input_bytes=%d output_bytes=%d",
+			event.ID, event.HostID, event.SessionID, status, code, closeCode, event.DurationMS, event.ReadyMS, event.InputBytes, event.OutputBytes)
+	}
 }
 
 func (s *Server) connectionHost(id string) relay.Host {
